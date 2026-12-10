@@ -1,0 +1,15 @@
+# Verified direct dependencies for Python 3.13 on Windows.
+fastapi==0.166.0
+uvicorn==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+sqlalchemy==2.1.10
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+scikit-learn==1.10.0
+joblib==1.6.0
+networkx==3.7
+pyserial==3.5
+pytest==9.2.0
+httpx==0.29.0
