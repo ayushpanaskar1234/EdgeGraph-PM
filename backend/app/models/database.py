@@ -1,0 +1,133 @@
+"""Version-one SQLite rows. Nested validated payloads remain JSON."""
+
+from sqlalchemy import Boolean, CheckConstraint, Float, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class SchemaVersion(Base):
+    __tablename__ = "schema_version"
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class MachineRow(Base):
+    __tablename__ = "machines"
+    machine_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    category: Mapped[str] = mapped_column(String(100))
+    machine_type: Mapped[str] = mapped_column(String(16))
+    monitoring_capability: Mapped[str] = mapped_column(String(24))
+
+
+class EdgeRow(Base):
+    __tablename__ = "dependency_edges"
+    edge_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    target_machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    graph_version: Mapped[str] = mapped_column(String(32))
+    dependency_weight: Mapped[float] = mapped_column(Float)
+    __table_args__ = (UniqueConstraint("source_machine_id", "target_machine_id", "graph_version"),
+                      CheckConstraint("dependency_weight >= 0 AND dependency_weight <= 1"),)
+
+
+class SessionRow(Base):
+    __tablename__ = "monitoring_sessions"
+    session_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    source: Mapped[str] = mapped_column(String(24))
+    started_at: Mapped[str] = mapped_column(String(40))
+    ended_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    initial_scenario: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    termination_reason: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    __table_args__ = (Index("ix_sessions_machine_start", "machine_id", "started_at"),)
+
+
+class ReadingRow(Base):
+    __tablename__ = "sensor_readings"
+    record_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    record_type: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(24))
+    source_timestamp_ms: Mapped[int] = mapped_column(Integer)
+    host_timestamp_utc: Mapped[str] = mapped_column(String(40))
+    ax_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ay_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    az_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    protocol_version: Mapped[int] = mapped_column(Integer)
+    scenario: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    __table_args__ = (Index("ix_readings_session_type_time", "session_id", "record_type", "source_timestamp_ms", "record_id"),
+                      Index("ix_readings_machine_host", "machine_id", "host_timestamp_utc"),
+                      CheckConstraint("(record_type = 'vibration' AND ax_g IS NOT NULL AND ay_g IS NOT NULL AND az_g IS NOT NULL AND temp_c IS NULL) OR (record_type = 'temperature' AND temp_c IS NOT NULL AND ax_g IS NULL AND ay_g IS NULL AND az_g IS NULL)"),)
+
+
+class FeatureRow(Base):
+    __tablename__ = "feature_windows"
+    window_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    source: Mapped[str] = mapped_column(String(24))
+    feature_schema_version: Mapped[int] = mapped_column(Integer)
+    start_ts_ms: Mapped[int] = mapped_column(Integer)
+    end_ts_ms: Mapped[int] = mapped_column(Integer)
+    processed_at: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(32))
+    feature_ready: Mapped[bool] = mapped_column(Boolean)
+    observed_rate_hz: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fft_rate_hz: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sample_count: Mapped[int] = mapped_column(Integer)
+    resampled: Mapped[bool] = mapped_column(Boolean)
+    combined_dynamic_rms_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (Index("ix_features_session_time", "session_id", "processed_at", "window_id"),)
+
+
+class InferenceRow(Base):
+    __tablename__ = "inference_results"
+    inference_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    window_id: Mapped[str] = mapped_column(ForeignKey("feature_windows.window_id"))
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    source: Mapped[str] = mapped_column(String(24))
+    model_id: Mapped[str] = mapped_column(String(100))
+    model_version: Mapped[str] = mapped_column(String(32))
+    inferred_at: Mapped[str] = mapped_column(String(40))
+    classification: Mapped[str] = mapped_column(String(16))
+    decision_function_score: Mapped[float] = mapped_column(Float)
+    payload: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (UniqueConstraint("window_id", "model_version"),
+                      Index("ix_inference_session_time", "session_id", "inferred_at", "inference_id"),)
+
+
+class EventRow(Base):
+    __tablename__ = "anomaly_events"
+    event_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    source: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(16))
+    confirmed_at: Mapped[str] = mapped_column(String(40))
+    last_updated_at: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (Index("ix_events_machine_session_status", "machine_id", "session_id", "status"),
+                      Index("ix_events_confirmed", "confirmed_at", "event_id"),)
+
+
+class ImpactRow(Base):
+    __tablename__ = "impact_snapshots"
+    snapshot_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    event_id: Mapped[str] = mapped_column(ForeignKey("anomaly_events.event_id"))
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    source_machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"))
+    source: Mapped[str] = mapped_column(String(24))
+    graph_version: Mapped[str] = mapped_column(String(32))
+    evaluated_at: Mapped[str] = mapped_column(String(40))
+    impact_state: Mapped[str] = mapped_column(String(16))
+    payload: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (Index("ix_impact_event_time", "event_id", "evaluated_at", "snapshot_id"),)

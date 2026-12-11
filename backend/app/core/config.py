@@ -1,5 +1,6 @@
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pathlib import Path
 
 
 class Settings(BaseSettings):
@@ -23,6 +24,8 @@ class Settings(BaseSettings):
     simulation_seed: int | None = None
     simulation_temperature_target_c: float = Field(default=55.0, ge=0, le=125)
     simulation_temperature_ramp_c_per_second: float = Field(default=0.2, gt=0, le=5)
+    simulated_temperature_warning_c: float = Field(default=40.0, ge=0, le=125)
+    simulated_temperature_clear_c: float = Field(default=38.0, ge=0, le=125)
     processing_window_seconds: float = Field(default=2.0, ge=1.0, le=10.0)
     processing_interval_seconds: float = Field(default=1.0, ge=0.1, le=10.0)
     processing_min_samples: int = Field(default=64, ge=8, le=10000)
@@ -31,6 +34,21 @@ class Settings(BaseSettings):
     processing_max_gap_factor: float = Field(default=3.0, gt=1, le=20)
     processing_history_size: int = Field(default=300, ge=1, le=1000)
     temperature_trend_seconds: float = Field(default=15.0, ge=4, le=300)
+    model_directory: Path = Path(__file__).resolve().parents[2] / "data" / "models"
+    ml_estimators: int = Field(default=150, ge=10, le=1000)
+    ml_contamination: float = Field(default=0.03, gt=0, le=0.25)
+    ml_training_seed: int = 42
+    ml_training_windows: int = Field(default=500, ge=300, le=5000)
+    ml_evaluation_windows_per_scenario: int = Field(default=60, ge=50, le=1000)
+    ml_result_history_size: int = Field(default=300, ge=1, le=1000)
+    ml_event_history_size: int = Field(default=100, ge=1, le=1000)
+    ml_confirm_anomalies: int = Field(default=2, ge=1, le=10)
+    ml_resolve_normals: int = Field(default=3, ge=1, le=10)
+    database_path: Path = Path(__file__).resolve().parents[2] / "data" / "edgegraph.db"
+    persistence_queue_capacity: int = Field(default=6000, ge=100, le=100000)
+    persistence_sensor_limit: int = Field(default=5000, ge=50, le=90000)
+    persistence_batch_size: int = Field(default=200, ge=1, le=1000)
+    persistence_flush_seconds: float = Field(default=1.0, ge=.05, le=10)
 
     @model_validator(mode="after")
     def check_simulation_frequency(self) -> "Settings":
@@ -38,6 +56,8 @@ class Settings(BaseSettings):
             raise ValueError("vibration_hz must exceed twice the 30 Hz demonstration component")
         if not self.temperature_min_c < self.temperature_max_c:
             raise ValueError("temperature_min_c must be below temperature_max_c")
+        if self.simulated_temperature_clear_c >= self.simulated_temperature_warning_c:
+            raise ValueError("simulated temperature clear threshold must be below warning threshold")
         return self
 
     @property

@@ -49,10 +49,13 @@ def test_initial_empty_start_stop_scenarios_and_sessions() -> None:
         assert client.get("/api/machines/M01/history", params={"type": "vibration", "session_id": session}).json()["records"]
 
 
-def test_invalid_requests_history_bounds_and_unimplemented_sources() -> None:
+def test_invalid_requests_history_bounds_and_source_selection() -> None:
     with TestClient(app) as client:
         assert client.post("/api/simulation/start", json={"scenario": "FAULT"}).status_code == 422
-        assert client.post("/api/data-source/select", json={"source": "LIVE_HARDWARE"}).status_code == 501
+        selected = client.post("/api/data-source/select", json={"source": "LIVE_HARDWARE"})
+        assert selected.status_code == 200
+        assert selected.json()["running"] is False
+        assert client.get("/api/system/status").json()["active_data_source"] is None
         assert client.post("/api/data-source/select", json={"source": "REPLAYED"}).status_code == 501
         assert client.get("/api/machines/M99/latest").status_code == 404
         assert client.get("/api/machines/M01/history", params={"type": "vibration", "limit": 501}).status_code == 422

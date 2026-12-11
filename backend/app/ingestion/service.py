@@ -27,10 +27,12 @@ class IngestionService:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         utc_now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        on_accepted: Callable[[SensorRecord], bool] | None = None,
     ) -> None:
         self.config = config
         self._monotonic = monotonic
         self._utc_now = utc_now
+        self._on_accepted = on_accepted
         self._lock = RLock()
         self._buffer = SessionBuffer(config.vibration_buffer_size, config.temperature_buffer_size, config.retained_sessions)
         self._updated: dict[tuple[str, str], float] = {}
@@ -67,7 +69,12 @@ class IngestionService:
                 self._buffer.append(record)
                 self._updated[(reading.session_id, reading.type)] = self._monotonic()
                 self.accepted_count += 1
-                return True
+            if self._on_accepted:
+                try:
+                    self._on_accepted(record)
+                except Exception:
+                    logger.exception("Persistence submission failed after accepted ingestion")
+            return True
         except (ValidationError, ValueError, TypeError) as exc:
             with self._lock:
                 self.rejected_count += 1

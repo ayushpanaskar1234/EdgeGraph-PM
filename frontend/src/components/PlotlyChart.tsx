@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react'
 
 export interface ChartTrace {
-  x: number[]
+  x: number[] | string[]
   y: number[]
   name: string
-  mode: 'lines'
+  mode: 'lines' | 'markers'
   type: 'scatter'
-  line: { color: string; width?: number }
+  line: { color: string; width?: number; dash?: 'dash' }
 }
 
 interface Props {

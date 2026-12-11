@@ -1,4 +1,7 @@
-"""Two independently scheduled, cancellable synthetic streams."""
+"""Two independently scheduled, cancellable synthetic streams.
+
+Source timestamps are a synthetic signal grid; host receipt times remain real.
+"""
 
 import asyncio
 import logging
@@ -77,28 +80,30 @@ class SimulationSource:
 
     async def _produce(self, kind: str, interval: float, sink: RecordSink) -> None:
         loop = asyncio.get_running_loop()
-        deadline = self._started_at
+        sample_index = 0
         generator = self._generator
         assert generator is not None and self.session_id is not None
         while True:
-            now = loop.time()
-            if now < deadline:
-                await asyncio.sleep(deadline - now)
-            now = loop.time()
-            elapsed = now - self._started_at
-            payload: dict[str, Any] = {
-                "version": 1, "type": kind, "machine_id": "M01",
-                "session_id": self.session_id, "source": "SIMULATED",
-                "ts_ms": int(elapsed * 1000), "scenario": self.scenario.value,
-            }
-            if kind == "vibration":
-                payload.update(zip(("ax_g", "ay_g", "az_g"), generator.vibration_at(elapsed, self.scenario)))
-            else:
-                payload["temp_c"] = generator.temperature_at(now - self._scenario_started_at, self.scenario)
-            if not sink(payload):
-                raise RuntimeError("generated sensor record was rejected by common ingestion")
-            deadline += interval
-            finished_at = loop.time()
-            if deadline <= finished_at:
-                # Drop missed ticks. Never emit a burst of near-identical timestamps.
-                deadline += (math.floor((finished_at - deadline) / interval) + 1) * interval
+            deadline = self._started_at + sample_index * interval
+            await asyncio.sleep(max(0, deadline - loop.time()))
+            due_index = math.floor((loop.time() - self._started_at) / interval)
+            # Bound catch-up after stalls. Skipped grid positions remain visible as gaps.
+            sample_index = max(sample_index, due_index - 7)
+            # A scenario change must not relabel grid positions before the change.
+            sample_index = max(sample_index, math.ceil((self._scenario_started_at - self._started_at) / interval))
+            while sample_index <= due_index:
+                elapsed = sample_index * interval
+                scenario = self.scenario
+                payload: dict[str, Any] = {
+                    "version": 1, "type": kind, "machine_id": "M01",
+                    "session_id": self.session_id, "source": "SIMULATED",
+                    "ts_ms": round(elapsed * 1000), "scenario": scenario.value,
+                }
+                if kind == "vibration":
+                    payload.update(zip(("ax_g", "ay_g", "az_g"), generator.vibration_at(elapsed, scenario)))
+                else:
+                    scenario_elapsed = max(0, self._started_at + elapsed - self._scenario_started_at)
+                    payload["temp_c"] = generator.temperature_at(scenario_elapsed, scenario)
+                if not sink(payload):
+                    raise RuntimeError("generated sensor record was rejected by common ingestion")
+                sample_index += 1

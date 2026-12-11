@@ -8,6 +8,19 @@ export type Scenario = 'NORMAL' | 'ABNORMAL_VIBRATION' | 'ELEVATED_TEMPERATURE'
 export type DataSource = 'SIMULATED' | 'REPLAYED' | 'LIVE_HARDWARE'
 export type Freshness = 'NO_DATA' | 'FRESH' | 'STALE'
 export type AcquisitionStatus = 'RUNNING' | 'STOPPED' | 'ERROR'
+export type HardwareConnectionState = 'DISCONNECTED' | 'CONNECTING' | 'WAITING_FOR_DEVICE' | 'WAITING_FOR_DATA' | 'RECEIVING_DATA' | 'DEGRADED' | 'STALE' | 'ERROR'
+
+export interface SerialPortInfo { port: string; description: string | null; manufacturer: string | null; vid: number | null; pid: number | null }
+export interface SerialPortList { ports: SerialPortInfo[] }
+export interface HardwareStatus {
+  implemented: true; connection_state: HardwareConnectionState; port: string | null; baud_rate: number | null
+  device_identified: boolean; firmware_version: string | null; boot_id: string | null
+  adxl345_initialized: boolean | null; ds18b20_initialized: boolean | null; session_id: string | null
+  vibration_freshness: Freshness; temperature_freshness: Freshness
+  latest_vibration_at: string | null; latest_temperature_at: string | null
+  accepted_messages: number; rejected_messages: number; accepted_readings: number; rejected_readings: number
+  error: string | null
+}
 
 interface SensorBase {
   record_id: string
@@ -42,6 +55,20 @@ export interface SimulationStatus {
   error: string | null
 }
 
+export interface TemperatureAdvisory {
+  state: 'NOT_EVALUATED' | 'BELOW_THRESHOLD' | 'WARNING' | 'STALE' | 'NOT_CONFIGURED' | 'ERROR'
+  machine_id: 'M01'
+  session_id: string | null
+  source: DataSource | null
+  latest_temperature_c: number | null
+  warning_threshold_c: number | null
+  clear_threshold_c: number | null
+  configuration_provenance: string | null
+  evaluated_at: string | null
+  suggested_inspection: string | null
+  reason: string | null
+}
+
 export interface SystemStatus {
   api_status: 'ok'
   selected_source: DataSource | null
@@ -50,9 +77,12 @@ export interface SystemStatus {
   simulation_status: AcquisitionStatus
   scenario: Scenario
   session_id: string | null
-  hardware_status: 'NOT_IMPLEMENTED'
-  machine_condition: 'NOT_EVALUATED'
+  hardware_status: HardwareConnectionState | 'NOT_IMPLEMENTED'
+  machine_condition: 'NOT_EVALUATED' | 'NORMAL' | 'ANOMALY' | 'STALE' | 'MODEL_UNAVAILABLE'
   processing_status?: ProcessingState
+  model_status?: ModelState
+  anomaly_status?: EvaluationState
+  graph_status?: 'UNAVAILABLE' | 'NO_ACTIVE_IMPACT' | 'PENDING_CONFIRMATION' | 'ACTIVE'
   accepted_count: number
   rejected_count: number
   latest_vibration_at: string | null
@@ -60,6 +90,7 @@ export interface SystemStatus {
   vibration_freshness: Freshness
   temperature_freshness: Freshness
   error: string | null
+  temperature_advisory?: TemperatureAdvisory | null
 }
 
 export type ProcessingState = 'NOT_RUNNING' | 'WAITING_FOR_DATA' | 'READY' | 'INVALID_SAMPLING' | 'INVALID_DATA' | 'SCENARIO_TRANSITION' | 'STALE' | 'ERROR'
@@ -137,6 +168,11 @@ export interface ProcessingStatus {
   last_ready_window_id: string | null
   quality: SamplingQuality | null
   reason: string | null
+  attempted_windows?: number
+  ready_windows?: number
+  invalid_sampling_windows?: number
+  insufficient_data_windows?: number
+  feature_ready_windows?: number
 }
 
 export interface FFTResult {
@@ -190,3 +226,63 @@ export interface LatestResponse {
   scenario: Scenario | null
   machine_condition: 'NOT_EVALUATED'
 }
+
+export type ModelState = 'NOT_TRAINED' | 'READY' | 'INCOMPATIBLE' | 'LOAD_ERROR'
+export type EvaluationState = 'NOT_EVALUATED' | 'WAITING_FOR_DATA' | 'MODEL_UNAVAILABLE' | 'INVALID_FEATURES' | 'STALE' | 'INCOMPATIBLE_SOURCE' | 'ERROR' | 'READY'
+
+export interface ModelStatus {
+  state: ModelState
+  available: boolean
+  reason: string | null
+  model_id: string | null
+  model_version: string | null
+  algorithm: string | null
+  trained_at: string | null
+  training_provenance: string | null
+  applicability: string | null
+  feature_count: number | null
+  feature_schema_version: number | null
+  training_window_count: number | null
+}
+
+export interface FeatureReference { median: number; q05: number; q25: number; q75: number; q95: number }
+export interface ScenarioEvaluation { scenario: string; evaluated: number; normal_predictions: number; anomaly_predictions: number; median_score: number | null; min_score: number | null; max_score: number | null }
+export interface ModelMetadata { model_id: string; model_version: string; trained_at: string; training_provenance: string; applicability: string; feature_schema_version: number; feature_names: string[]; feature_count: number; training_window_count: number; evaluation: ScenarioEvaluation[]; reference: Record<string, FeatureReference> }
+export interface ModelMetadataResponse { state: ModelState; reason: string | null; metadata: ModelMetadata | null }
+export interface FeatureDeviation { feature: string; observed: number; reference_median: number; reference_q05: number; reference_q95: number; direction: 'ABOVE' | 'BELOW' }
+export interface AnomalyResult {
+  window_id: string; machine_id: string; session_id: string; source: DataSource; feature_schema_version: number
+  inferred_at: string; model_id: string; model_version: string; raw_prediction: 1 | -1
+  classification: 'NORMAL' | 'ANOMALY'; decision_function_score: number; decision_boundary: number
+  feature_ready: boolean; historical: boolean; deviations: FeatureDeviation[]
+  suggested_inspection: string | null; event_status: 'NONE' | 'PENDING' | 'CONFIRMED' | 'CONTINUING' | 'RESOLVED'; event_id: string | null
+}
+export interface AnomalyLatest { state: EvaluationState; machine_condition: 'NORMAL' | 'ANOMALY' | 'NOT_EVALUATED' | 'STALE' | 'MODEL_UNAVAILABLE'; historical: boolean; result: AnomalyResult | null; reason: string | null }
+export interface AnomalyHistory { machine_id: 'M01'; session_id: string | null; limit: number; results: AnomalyResult[] }
+export interface AnomalyEvent { event_id: string; machine_id: string; session_id: string; source: DataSource; first_detected_at: string; confirmed_at: string; last_updated_at: string; resolved_at: string | null; model_id: string; model_version: string; status: 'ACTIVE' | 'RESOLVED' | 'ENDED'; resolution_reason: string | null; latest_score: number; observed_issues: string[]; suggested_inspection: string }
+export interface AlertsResponse { limit: number; events: AnomalyEvent[] }
+
+export interface GraphMachine {
+  machine_id: string; name: string; category: string; machine_type: 'PHYSICAL' | 'VIRTUAL'
+  monitoring_capability: 'SENSOR_MONITORED' | 'NOT_MONITORED'; actual_condition: string
+  dependency_impact_state: 'UNAVAILABLE' | 'NO_ACTIVE_IMPACT' | 'PENDING_CONFIRMATION' | 'ANOMALY_SOURCE' | 'POTENTIALLY_AFFECTED'
+  dependency_impact_index: number | null; strongest_path: string[] | null
+  source: DataSource | null; session_id: string | null
+}
+export interface GraphEdge { source: string; target: string; weight: number }
+export interface GraphMachineDetail extends GraphMachine { direct_upstream: string[]; direct_downstream: string[]; upstream: string[]; reachable_downstream: string[] }
+export interface ImpactEntry { machine_id: string; dependency_impact_index: number; strongest_path: string[]; dependency_depth: number; relationship: 'SOURCE' | 'DIRECT' | 'INDIRECT' }
+export interface GraphImpact { availability: 'UNAVAILABLE' | 'NO_ACTIVE_IMPACT' | 'PENDING_CONFIRMATION' | 'ACTIVE'; reason: string | null; source_machine_id: string | null; machine_condition: string; event_id: string | null; event_status: string | null; source: DataSource | null; session_id: string | null; evaluated_at: string; historical: boolean; affected: ImpactEntry[]; limitation: string }
+export interface GraphSnapshot { graph_id: string; graph_version: string; nodes: GraphMachine[]; edges: GraphEdge[]; impact: GraphImpact; evaluated_at: string; historical: boolean; assumption: string }
+export interface GraphTraversal { start_machine_id: string; algorithm: 'BFS' | 'DFS'; ordered: string[]; tree_edges: GraphEdge[]; reachable_downstream: string[]; shortest_distances: Record<string, number> }
+
+export interface DatabaseStatus { state: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE'; available: boolean; initialized: boolean; schema_version: number | null; writer_running: boolean; pending_operations: number; persisted_sensor_records: number; persisted_operations: number; failed_operations: number; dropped_records: number; write_batches: number; maximum_queue_depth: number; last_successful_write: string | null; last_error: string | null }
+export interface SessionSummary { session_id: string; machine_id: string; source: DataSource; started_at: string; ended_at: string | null; status: 'RUNNING' | 'STOPPED' | 'INTERRUPTED' | 'ERROR'; initial_scenario: Scenario | null; termination_reason: string | null }
+export interface SessionDetail extends SessionSummary { vibration_count: number; temperature_count: number; feature_count: number; inference_count: number; event_count: number; historical: true }
+export interface SessionPage { limit: number; offset: number; total: number; sessions: SessionSummary[] }
+export interface StoredReadingPage<T> { session_id: string; source: DataSource; historical: true; record_type: 'vibration' | 'temperature'; limit: number; offset: number; total: number; records: T[] }
+export interface StoredFeaturePage { session_id: string; source: DataSource; historical: true; limit: number; offset: number; total: number; windows: FeatureWindow[] }
+export interface StoredInferencePage { session_id: string; source: DataSource; historical: true; limit: number; offset: number; total: number; results: AnomalyResult[] }
+export interface StoredAlertPage { limit: number; offset: number; total: number; historical: true; events: AnomalyEvent[] }
+export interface StoredImpact { snapshot_id: string; event_id: string; session_id: string; source_machine_id: string; source: DataSource; graph_version: string; evaluated_at: string; impact_state: string; payload: { affected: ImpactEntry[]; reason: string | null; historical: boolean }; historical: true }
+export interface StoredImpactHistory { event_id: string; historical: true; snapshots: StoredImpact[] }

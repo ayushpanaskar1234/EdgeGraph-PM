@@ -13,7 +13,8 @@ The 24-hour sum is an ambitious planning target, not a guarantee. Each phase req
 | 7 | Database and API | 3h | 3–6 | SQLite persistence and documented bounded API; test CRUD, history bounds, validation and error states. |
 | 8 | React dashboard | 4h | 7 | Required responsive panels and provenance/physical labels; test loading, empty, error, disconnected and data rendering. |
 | 9 | Integration and testing | 2h | 3–8 | End-to-end simulation path and test suite; correct defects found, record actual outcomes. |
-| 10 | Serial and hardware integration | 3h | 3, 9, actual parts | ESP32 protocol and PySerial source; verify safe wiring, observed cadence, disconnection/restart behavior on real hardware. |
+| 10A | Firmware and serial software preparation | 3h target | 3, 9 | ESP32 sketch, bounded PySerial source, explicit connection API/UI, fake-transport tests; physical build and measurements remain unverified. |
+| 10B | Physical assembly and verification | To plan | 10A, actual parts | Verify exact wiring, compile/flash on identified board, measure actual cadence, loss, disconnect and restart behavior. Requires separate assignment. |
 
 ## Mandatory MVP priority
 First deliver a truthful simulation path through common validation, features, a clearly labelled synthetic demonstration model, dependency impact, local API/database and dashboard. Preserve `SIMULATED` provenance through every stage. Then complete replay and live hardware support with measured behavior and the same interface. Do not present demonstration data or model performance as physical evidence.

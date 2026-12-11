@@ -117,6 +117,11 @@ class ProcessingStatus(BaseModel):
     last_ready_window_id: str | None
     quality: SamplingQuality | None
     reason: str | None
+    attempted_windows: int = 0
+    ready_windows: int = 0
+    invalid_sampling_windows: int = 0
+    insufficient_data_windows: int = 0
+    feature_ready_windows: int = 0
 
 
 class FeatureLatest(BaseModel):

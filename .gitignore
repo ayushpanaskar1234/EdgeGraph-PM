@@ -29,6 +29,9 @@ coverage/
 *.sqlite-wal
 *.sqlite-shm
 artifacts/models/
+backend/data/models/
+backend/data/*.db*
+backend/data/*.sqlite*
 *.joblib
 *.pkl
 
@@ -37,3 +40,4 @@ artifacts/models/
 Thumbs.db
 .idea/
 .vscode/
+.run/

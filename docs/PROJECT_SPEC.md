@@ -1,5 +1,8 @@
 # Project specification
 
+**TASK-009 implementation note:** The local synthetic software now uses a bounded generated source-time grid, retains actual host receipt times, exposes an independent synthetic temperature advisory, and provides Windows launch scripts. The original multi-source objective is not yet fully met: replay and USB serial hardware remain unimplemented. No physical motor threshold, fault accuracy, or industrial reliability has been validated.
+
+
 ## Background and problem
 Machine faults can affect dependent equipment, but raw sensor readings alone do not explain which downstream units may warrant inspection. EdgeGraph-PM is a local, educational demonstration that observes a single motor and links condition changes to a directed dependency graph. It is not an industrial safety or predictive-maintenance product.
 
@@ -29,7 +32,7 @@ Machine faults can affect dependent equipment, but raw sensor readings alone do 
 ## Hardware and software specifications
 Planned hardware: ESP32 DevKit V1, ADXL345 three-axis accelerometer, DS18B20 temperature sensor, small low-voltage DC motor, separate correctly rated motor supply, USB serial link. Exact pinout, driver, electrical ratings, mounting, and achievable sample timing must be verified on the actual parts. Never feed the motor from ESP32 GPIO, laptop USB, or breadboard supply rails.
 
-Planned software: Python, FastAPI, Uvicorn, Pydantic, SQLite/SQLAlchemy, NumPy, Pandas, SciPy, scikit-learn Isolation Forest, Joblib, NetworkX, PySerial, ESP32 Arduino Core; React, TypeScript, Vite, Tailwind CSS, Plotly.js, Cytoscape.js; Pytest and appropriate frontend tests. TASK-004 implements synthetic acquisition, common validated ingestion, bounded in-memory readings, source-time signal processing, typed API controls and Plotly dashboard charts. ML, graph functions, SQLite persistence, replay, serial hardware and firmware remain planned; Cytoscape.js is not installed yet.
+Planned software: Python, FastAPI, Uvicorn, Pydantic, SQLite/SQLAlchemy, NumPy, Pandas, SciPy, scikit-learn Isolation Forest, Joblib, NetworkX, PySerial, ESP32 Arduino Core; React, TypeScript, Vite, Tailwind CSS, Plotly.js, Cytoscape.js; Pytest and appropriate frontend tests. TASK-007 implements synthetic acquisition, signal processing, synthetic-only Isolation Forest inference/events, a configurable read-only five-machine NetworkX DAG, BFS/DFS, rule-based dependency impact, SQLite persistence and bounded saved history, typed APIs, Plotly charts and Cytoscape visualization. Replay, serial hardware and firmware remain planned. The model is applicable only to simulated data; graph weights are example assumptions.
 
 ## Mandatory MVP priorities
 Source-labelled simulation; shared validation/ingestion; quality-aware features; clearly labelled demonstration anomaly model; graph reachability and potential impact; local API/persistence; dashboard with honest states; tests of critical paths. Replay and live hardware complete the intended version 1 scope after the simulation path is integrated.
@@ -46,3 +49,6 @@ No exact fault diagnosis, failure probability, remaining useful life, exact fail
 - Local database and listed API routes support bounded history and explicit errors.
 - Dashboard shows required sections and loading/empty/error/disconnected states without fabricated live values or health percentages.
 - Relevant automated tests pass when implemented; hardware behavior is reported only after direct verification.
+# TASK-010A implementation scope
+
+The local prototype now has prepared `LIVE_HARDWARE` USB serial software for M01: explicit port discovery/connection, versioned JSONL validation, clock/restart handling, shared ingestion and persistent history, plus an ESP32 sketch. This is software preparation and fake-transport verification, not a physical motor measurement or completed hardware integration. The synthetic model and temperature thresholds remain restricted to `SIMULATED`; replay and physical calibration are future work. See [hardware safety](HARDWARE_SETUP.md), [serial protocol](SERIAL_PROTOCOL.md) and [calibration plan](PHYSICAL_CALIBRATION_PLAN.md).

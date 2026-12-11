@@ -15,7 +15,10 @@ def simulation_status(manager: AcquisitionManager = Depends(get_acquisition)) ->
 
 @router.post("/simulation/start", response_model=SimulationStatus)
 async def start(request: ScenarioRequest, manager: AcquisitionManager = Depends(get_acquisition)) -> SimulationStatus:
-    return await manager.start(request.scenario)
+    try:
+        return await manager.start(request.scenario)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/simulation/stop", response_model=SimulationStatus)
@@ -25,7 +28,10 @@ async def stop(manager: AcquisitionManager = Depends(get_acquisition)) -> Simula
 
 @router.post("/simulation/scenario", response_model=SimulationStatus)
 async def scenario(request: ScenarioRequest, manager: AcquisitionManager = Depends(get_acquisition)) -> SimulationStatus:
-    return await manager.change_scenario(request.scenario)
+    try:
+        return await manager.change_scenario(request.scenario)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/data-source/select", response_model=SimulationStatus)
@@ -34,3 +40,5 @@ async def select_source(request: SourceSelection, manager: AcquisitionManager = 
         return await manager.select_source(request.source)
     except ValueError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

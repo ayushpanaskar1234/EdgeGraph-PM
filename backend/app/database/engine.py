@@ -1,0 +1,79 @@
+"""SQLite initialization, compatibility check, and static graph metadata."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import create_engine, event, inspect, select, update
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import Settings
+from app.graph.config import GRAPH_VERSION
+from app.graph.engine import DependencyGraph
+from app.models.database import Base, EdgeRow, EventRow, MachineRow, SchemaVersion, SessionRow
+
+SCHEMA_VERSION = 1
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def create_database(config: Settings, graph: DependencyGraph) -> tuple[Engine, sessionmaker[Session]]:
+    path = Path(config.database_path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    engine = create_engine(f"sqlite:///{path.as_posix()}", connect_args={"timeout": 5}, future=True)
+
+    @event.listens_for(engine, "connect")
+    def configure_sqlite(connection, _record):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
+    factory = sessionmaker(engine, expire_on_commit=False)
+    try:
+        existing = set(inspect(engine).get_table_names())
+        if existing and "schema_version" not in existing:
+            raise RuntimeError("Existing database has no recognized schema version")
+        if existing:
+            with factory() as session:
+                version = session.scalar(select(SchemaVersion.version))
+                if version != SCHEMA_VERSION or not set(Base.metadata.tables).issubset(existing):
+                    raise RuntimeError(f"Incompatible database schema version: {version}")
+        else:
+            Base.metadata.create_all(engine)
+        with factory.begin() as session:
+            if not existing:
+                session.add(SchemaVersion(version=SCHEMA_VERSION))
+            for machine in graph.machines.values():
+                row = session.get(MachineRow, machine.machine_id)
+                expected = (machine.name, machine.category, machine.machine_type, machine.monitoring_capability)
+                if row is None:
+                    session.add(MachineRow(machine_id=machine.machine_id, name=machine.name, category=machine.category,
+                                           machine_type=machine.machine_type, monitoring_capability=machine.monitoring_capability))
+                elif (row.name, row.category, row.machine_type, row.monitoring_capability) != expected:
+                    raise RuntimeError("Stored machine metadata conflicts with graph configuration")
+            session.flush()
+            stored = {(row.source_machine_id, row.target_machine_id): row.dependency_weight
+                      for row in session.scalars(select(EdgeRow).where(EdgeRow.graph_version == GRAPH_VERSION))}
+            expected_edges = {(edge.source, edge.target): edge.weight for edge in graph.edges()}
+            if stored and stored != expected_edges:
+                raise RuntimeError("Stored graph edges conflict with configuration")
+            if not stored:
+                for edge in graph.edges():
+                    session.add(EdgeRow(source_machine_id=edge.source, target_machine_id=edge.target,
+                                        dependency_weight=edge.weight, graph_version=GRAPH_VERSION))
+            now = utc_now()
+            session.execute(update(SessionRow).where(SessionRow.status == "RUNNING")
+                            .values(status="INTERRUPTED", ended_at=now, termination_reason="Process restart; exact end time unknown"))
+            for row in session.scalars(select(EventRow).where(EventRow.status == "ACTIVE")):
+                row.status = "ENDED"
+                row.last_updated_at = now
+                row.payload = {**row.payload, "status": "ENDED", "last_updated_at": now,
+                               "resolution_reason": "Process restart; event no longer current"}
+        return engine, factory
+    except Exception:
+        engine.dispose()
+        raise

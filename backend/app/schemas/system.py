@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.sensor import DataSource, Freshness, Scenario, TemperatureRecord, VibrationRecord
+from app.schemas.temperature_advisory import TemperatureAdvisory
 
 
 class SourceSelection(BaseModel):
@@ -17,9 +18,16 @@ class SystemStatus(BaseModel):
     simulation_status: Literal["RUNNING", "STOPPED", "ERROR"]
     scenario: Scenario
     session_id: str | None
-    hardware_status: Literal["NOT_IMPLEMENTED"] = "NOT_IMPLEMENTED"
-    machine_condition: Literal["NOT_EVALUATED"] = "NOT_EVALUATED"
+    hardware_status: str = "DISCONNECTED"
+    machine_condition: Literal["NOT_EVALUATED", "NORMAL", "ANOMALY", "STALE", "MODEL_UNAVAILABLE"] = "NOT_EVALUATED"
     processing_status: str = "NOT_RUNNING"
+    model_status: str = "NOT_TRAINED"
+    anomaly_status: str = "NOT_EVALUATED"
+    graph_status: Literal["UNAVAILABLE", "NO_ACTIVE_IMPACT", "PENDING_CONFIRMATION", "ACTIVE"] = "UNAVAILABLE"
+    database_status: Literal["AVAILABLE", "DEGRADED", "UNAVAILABLE"] = "UNAVAILABLE"
+    persistence_pending: int = 0
+    persisted_sensor_records: int = 0
+    persistence_dropped_records: int = 0
     accepted_count: int
     rejected_count: int
     latest_vibration_at: str | None
@@ -27,6 +35,7 @@ class SystemStatus(BaseModel):
     vibration_freshness: Freshness
     temperature_freshness: Freshness
     error: str | None = None
+    temperature_advisory: TemperatureAdvisory | None = None
 
 
 class LatestResponse(BaseModel):
