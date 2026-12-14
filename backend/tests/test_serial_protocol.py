@@ -24,6 +24,44 @@ def test_split_multi_crlf_and_status_frames():
     assert parser.accepted == 3 and parser.rejected == 0
 
 
+def test_startup_midline_discard_is_distinct_and_later_errors_remain_visible():
+    parser = SerialProtocol(synchronize_start=True, max_line_bytes=128)
+    # A partial line at connection time is discarded once; subsequent bad lines count.
+    frames = parser.feed(b'garbled-tail\n' + encoded())
+    assert len(frames) == 1 and isinstance(frames[0], VibrationWire)
+    assert parser.startup_sync_discards == 1 and parser.rejected == 0
+    assert parser.feed(b'garbled-tail\n') == []
+    assert parser.rejected == 1 and parser.rejection_counts["malformed_json"] == 1
+    assert len(parser.feed(encoded())) == 1
+
+
+def test_startup_complete_frame_is_not_discarded():
+    parser = SerialProtocol(synchronize_start=True)
+    assert len(parser.feed(encoded())) == 1
+    assert parser.startup_sync_discards == 0
+
+
+def test_known_esp32_boot_logs_are_counted_separately_only_before_identification():
+    info = {"version": 1, "type": "device_info", "machine_id": "M01", "boot_id": "a1b2c3d4",
+            "firmware_version": "0.2.0", "vibration_target_hz": 50, "temperature_target_hz": 1,
+            "adxl345_ok": True, "thermistor_ok": True, "temperature_sensor": "NTC_THERMISTOR",
+            "acceleration_unit": "g", "temperature_unit": "C"}
+    boot_lines = (b"ets Jul 29 2019 12:21:46\r\n"
+        b"rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n"
+        b"configsip: 0, SPIWP:0xee\r\n"
+        b"clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00\r\n"
+        b"mode:DIO, clock div:1\r\n"
+        b"load:0x3fff0040,len:4868\r\n"
+        b"entry 0x400805b4\r\n")
+    parser = SerialProtocol(synchronize_start=True)
+    frames = parser.feed(boot_lines + b"\x80\n" + (json.dumps(info) + "\n").encode())
+    assert len(frames) == 1 and frames[0].type == "device_info"
+    assert parser.startup_sync_discards == 1 and parser.startup_boot_messages == 6 and parser.rejected == 1
+    assert parser.rejection_counts == {"invalid_utf8": 1}
+    assert parser.feed(b"entry 0x400805b4\n") == []
+    assert parser.rejection_counts["malformed_json"] == 1
+
+
 def test_invalid_frames_recover_without_unbounded_buffer():
     parser = SerialProtocol(max_line_bytes=128)
     bad = [b"{bad}\n", encoded(version=2), encoded(ax_g="0.01"), encoded(machine_id="M99"),
@@ -32,6 +70,8 @@ def test_invalid_frames_recover_without_unbounded_buffer():
     for item in bad:
         assert parser.feed(item) == []
     assert parser.rejected == len(bad)
+    assert parser.rejection_counts["oversized_frame"] == 1
+    assert parser.rejection_counts["malformed_json"] == 1
     assert parser.feed(encoded("temperature"))[0].temp_c == 27.5
     assert parser.accepted == 1
 
@@ -53,6 +93,30 @@ def test_source_claim_and_incomplete_frame_are_rejected():
     assert parser.feed(b'{"version":1') == []
     assert parser.accepted == 0
     assert parser.rejected == 1
+
+
+def test_thermistor_device_info_is_identified_and_legacy_ds18b20_still_works():
+    import json
+    from app.ingestion.serial_protocol import DeviceInfoWire
+
+    shared = {"version": 1, "type": "device_info", "machine_id": "M01", "boot_id": "a1b2c3d4",
+              "firmware_version": "0.2.0", "vibration_target_hz": 50,
+              "temperature_target_hz": 1, "adxl345_ok": True,
+              "acceleration_unit": "g", "temperature_unit": "C"}
+    parser = SerialProtocol()
+    ntc = {**shared, "thermistor_ok": True, "temperature_sensor": "NTC_THERMISTOR"}
+    legacy = {**shared, "firmware_version": "0.1.0", "ds18b20_ok": True}
+    frames = parser.feed((json.dumps(ntc) + "\n" + json.dumps(legacy) + "\n").encode())
+    assert len(frames) == 2 and all(isinstance(frame, DeviceInfoWire) for frame in frames)
+    assert frames[0].temperature_sensor == "NTC_THERMISTOR" and frames[0].temperature_sensor_ok
+    assert frames[1].temperature_sensor == "DS18B20" and frames[1].temperature_sensor_ok
+    assert parser.rejected == 0
+
+    for invalid in ({**shared, "temperature_sensor": "NTC_THERMISTOR", "ds18b20_ok": True},
+                    {**shared, "temperature_sensor": "UNKNOWN", "thermistor_ok": True},
+                    {**ntc, "ds18b20_ok": True}):
+        assert parser.feed((json.dumps(invalid) + "\n").encode()) == []
+    assert parser.rejected == 3
 
 
 def test_missing_fields_nonfinite_unknown_type_and_boolean_clock_recover():

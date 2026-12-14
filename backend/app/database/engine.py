@@ -10,9 +10,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings
 from app.graph.config import GRAPH_VERSION
 from app.graph.engine import DependencyGraph
-from app.models.database import Base, EdgeRow, EventRow, MachineRow, SchemaVersion, SessionRow
+from app.models.database import (Base, EdgeRow, EventRow, MachineRow, NotificationRow, OperatingStateRow,
+                                 PhysicalSessionRow, SchemaVersion, SessionRow, TemperatureReferenceRow)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
+V2_TABLES = {PhysicalSessionRow.__tablename__, OperatingStateRow.__tablename__, TemperatureReferenceRow.__tablename__}
+ADDED_TABLES = V2_TABLES | {NotificationRow.__tablename__}
 
 
 def utc_now() -> str:
@@ -40,8 +43,15 @@ def create_database(config: Settings, graph: DependencyGraph) -> tuple[Engine, s
         if existing:
             with factory() as session:
                 version = session.scalar(select(SchemaVersion.version))
-                if version != SCHEMA_VERSION or not set(Base.metadata.tables).issubset(existing):
+                added = ADDED_TABLES if version == 1 else {NotificationRow.__tablename__} if version == 2 else set()
+                required = set(Base.metadata.tables) - added
+                if version not in (1, 2, SCHEMA_VERSION) or not required.issubset(existing):
                     raise RuntimeError(f"Incompatible database schema version: {version}")
+            if version in (1, 2):
+                with engine.begin() as connection:
+                    for name in sorted(added):
+                        Base.metadata.tables[name].create(connection, checkfirst=True)
+                    connection.execute(update(SchemaVersion).values(version=SCHEMA_VERSION))
         else:
             Base.metadata.create_all(engine)
         with factory.begin() as session:

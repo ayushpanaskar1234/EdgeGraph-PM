@@ -1,4 +1,4 @@
-import type { AlertsResponse, AnomalyHistory, AnomalyLatest, DatabaseStatus, FFTLatest, FeatureLatest, GraphMachineDetail, GraphSnapshot, GraphTraversal, HardwareStatus, HealthResponse, LatestResponse, ModelMetadataResponse, ModelStatus, ProcessingStatus, Scenario, SensorHistory, SerialPortList, SessionDetail, SessionPage, SimulationStatus, StoredAlertPage, StoredFeaturePage, StoredImpactHistory, StoredInferencePage, StoredReadingPage, SystemStatus, TemperatureRecord, VibrationRecord, DataSource } from '../types/api'
+import type { AlertsResponse, AnomalyHistory, AnomalyLatest, DatabaseStatus, FFTLatest, FeatureLatest, GraphMachineDetail, GraphSnapshot, GraphTraversal, HardwareStatus, HealthResponse, LatestResponse, LiveNotification, ModelMetadataResponse, ModelStatus, ModelSelection, HistoricalPhysicalAssessment, ProcessingStatus, Scenario, SensorHistory, SerialPortList, SessionDetail, SessionPage, SimulationStatus, StoredAlertPage, StoredFeaturePage, StoredImpactHistory, StoredInferencePage, StoredReadingPage, SystemStatus, TemperatureRecord, VibrationRecord, DataSource } from '../types/api'
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 
@@ -27,8 +27,9 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let detail = `Backend returned HTTP ${response.status}.`
     try {
-      const body = await response.json() as { detail?: string }
+      const body = await response.json() as { detail?: string | { loc?: (string | number)[]; msg?: string }[] }
       if (typeof body.detail === 'string') detail = body.detail
+      else if (Array.isArray(body.detail)) detail = body.detail.map(item => `${item.loc?.filter(part => part !== 'body').join('.') || 'Request'}: ${item.msg ?? 'Invalid value'}`).join('; ') || detail
     } catch { /* Preserve the HTTP error if the body is not JSON. */ }
     throw new Error(detail)
   }
@@ -36,12 +37,40 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getSystemStatus = () => apiRequest<SystemStatus>('/api/system/status')
+export const getLiveNotifications = (after?: string) => apiRequest<{ events: LiveNotification[]; cursor: string | null }>(`/api/notifications/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
+export const getNotificationHistory = (params: URLSearchParams) => apiRequest<{ total: number; events: LiveNotification[] }>(`/api/notifications/history?${params}`)
+export interface PhysicalTemperatureConfig { enabled: boolean; warning_threshold_c: number | null; clear_threshold_c: number | null; provenance: string }
+export const getPhysicalTemperatureConfig = () => apiRequest<PhysicalTemperatureConfig>('/api/system/physical-temperature-advisory')
+export const setPhysicalTemperatureConfig = (warning_threshold_c: number, clear_threshold_c: number, enabled: boolean) => apiRequest<PhysicalTemperatureConfig>('/api/system/physical-temperature-advisory', { method: 'POST', body: JSON.stringify({ warning_threshold_c, clear_threshold_c, enabled }) })
 export const getLatest = () => apiRequest<LatestResponse>('/api/machines/M01/latest')
 export const getSimulationStatus = () => apiRequest<SimulationStatus>('/api/simulation/status')
 export const getHardwarePorts = () => apiRequest<SerialPortList>('/api/hardware/ports')
 export const getHardwareStatus = () => apiRequest<HardwareStatus>('/api/hardware/status')
 export const connectHardware = (port: string, baud_rate: number) => apiRequest<HardwareStatus>('/api/hardware/connect', { method: 'POST', body: JSON.stringify({ port, baud_rate }) })
 export const disconnectHardware = () => apiRequest<HardwareStatus>('/api/hardware/disconnect', { method: 'POST' })
+export interface PhysicalCollection {
+  source: 'LIVE_HARDWARE'
+  session_id: string | null
+  saved_session: boolean
+  has_metadata: boolean
+  connection_state: string
+  current_state: string
+  duration_seconds: number
+  vibration_count: number
+  temperature_count: number
+  ready_features: number
+  invalid_features: number
+  eligible_training_windows: number
+  effective_rate_hz: number | null
+  calibration_status: string
+  candidate_normal: boolean
+  annotations: { state: string; effective_ts_ms: number; annotated_at_utc: string; note: string | null }[]
+  reference_count: number
+  progress: string
+}
+export const getPhysicalCollection = (sessionId?: string) => apiRequest<PhysicalCollection>(`/api/physical/collection${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)
+export const annotatePhysicalState = (session_id: string, state: string) => apiRequest<unknown>('/api/physical/annotations', { method: 'POST', body: JSON.stringify({ session_id, state }) })
+export const confirmPhysicalCandidate = (session_id: string, confirmation: string, mounting_description: string) => apiRequest<unknown>('/api/physical/candidate', { method: 'POST', body: JSON.stringify({ session_id, confirm_normal_operation: true, confirmation, mounting_description }) })
 export const startSimulation = (scenario: Scenario) => apiRequest<SimulationStatus>('/api/simulation/start', { method: 'POST', body: JSON.stringify({ scenario }) })
 export const stopSimulation = () => apiRequest<SimulationStatus>('/api/simulation/stop', { method: 'POST' })
 export const changeScenario = (scenario: Scenario) => apiRequest<SimulationStatus>('/api/simulation/scenario', { method: 'POST', body: JSON.stringify({ scenario }) })
@@ -51,6 +80,19 @@ export const getLatestFFT = () => apiRequest<FFTLatest>('/api/machines/M01/fft/l
 export const getVibrationHistory = () => apiRequest<SensorHistory<VibrationRecord>>('/api/machines/M01/history?type=vibration&limit=200')
 export const getTemperatureHistory = () => apiRequest<SensorHistory<TemperatureRecord>>('/api/machines/M01/history?type=temperature&limit=60')
 export const getModelStatus = () => apiRequest<ModelStatus>('/api/model/status')
+export const getModelSelection = () => apiRequest<ModelSelection>('/api/model/selection')
+export interface HardwareVerificationInput {
+  motor_rated_min_v: number; motor_rated_max_v: number; measured_supply_v: number
+  motor_max_current_a: number; power_connection_type: 'DIRECT_BATTERY' | 'RATED_SWITCH' | 'MOTOR_DRIVER'
+  switch_or_driver_rating_a?: number; battery_holder_checked?: boolean; battery_wiring_checked?: boolean
+  battery_current_compatible?: boolean; electrical_protection_checked?: boolean; electrical_protection_description?: string
+  current_evidence: string; measured_supply_instrument: string
+  motor_securely_fixed: boolean; sensor_mounting_checked: boolean; wiring_insulated: boolean
+  supply_independent_of_esp32_usb: boolean; user_confirms_checks: boolean
+}
+export const verifyPhysicalHardware = (body: HardwareVerificationInput) => apiRequest<unknown>('/api/model/physical/hardware-verification', { method: 'POST', body: JSON.stringify(body) })
+export const setPhysicalExperimentalMode = (enabled: boolean) => apiRequest<unknown>('/api/model/physical/experimental-mode', { method: 'POST', body: JSON.stringify({ enabled }) })
+export const getHistoricalPhysicalAssessment = () => apiRequest<HistoricalPhysicalAssessment>('/api/model/physical/historical-assessment')
 export const getModelMetadata = () => apiRequest<ModelMetadataResponse>('/api/model/metadata')
 export const getLatestAnomaly = () => apiRequest<AnomalyLatest>('/api/machines/M01/anomaly/latest')
 export const getAnomalyHistory = () => apiRequest<AnomalyHistory>('/api/machines/M01/anomaly/history?limit=100')

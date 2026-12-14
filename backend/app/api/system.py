@@ -1,10 +1,31 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_acquisition
 from app.schemas.system import SystemStatus
 from app.services.acquisition import AcquisitionManager
 
 router = APIRouter(prefix="/api/system", tags=["system"])
+
+
+class PhysicalTemperatureConfig(BaseModel):
+    warning_threshold_c: float = Field(ge=-40, le=150)
+    clear_threshold_c: float = Field(ge=-40, le=150)
+    enabled: bool
+
+
+@router.get("/physical-temperature-advisory")
+def physical_temperature_configuration(request: Request) -> dict:
+    return request.app.state.temperature_advisory.physical_configuration()
+
+
+@router.post("/physical-temperature-advisory")
+def configure_physical_temperature(body: PhysicalTemperatureConfig, request: Request) -> dict:
+    try:
+        return request.app.state.temperature_advisory.configure_physical(
+            body.warning_threshold_c, body.clear_threshold_c, body.enabled)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @router.get("/status", response_model=SystemStatus)

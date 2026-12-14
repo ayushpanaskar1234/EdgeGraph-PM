@@ -31,4 +31,10 @@ describe('rule-based temperature advisory', () => {
     expect(screen.getByText('Unavailable')).toBeTruthy()
     expect(screen.queryByText(/41.20 °C/)).toBeNull()
   })
+
+  it('labels physical warning as experimental and uncalibrated', () => {
+    render(<TemperatureAdvisoryPanel advisory={{ ...advisory, source: 'LIVE_HARDWARE', configuration_provenance: 'EXPERIMENTAL — UNCALIBRATED TEMPERATURE' }} />)
+    expect(screen.getByText('EXPERIMENTAL — UNCALIBRATED TEMPERATURE')).toBeTruthy()
+    expect(screen.getByText(/Experimental demonstration warning at 40 °C/)).toBeTruthy()
+  })
 })

@@ -107,6 +107,7 @@ class AnomalyResult(BaseModel):
     inferred_at: datetime
     model_id: str
     model_version: str
+    model_provenance: str | None = None
     raw_prediction: Literal[1, -1]
     classification: Literal["NORMAL", "ANOMALY"]
     decision_function_score: float
@@ -145,11 +146,13 @@ class AnomalyEvent(BaseModel):
     resolved_at: datetime | None = None
     model_id: str
     model_version: str
+    model_provenance: str | None = None
     status: Literal["ACTIVE", "RESOLVED", "ENDED"]
     resolution_reason: str | None = None
     latest_score: float
     observed_issues: list[str] = Field(default_factory=list)
     suggested_inspection: str
+    historical: bool = False
 
 
 class AlertsResponse(BaseModel):

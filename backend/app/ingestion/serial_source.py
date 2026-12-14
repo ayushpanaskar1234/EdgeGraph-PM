@@ -28,6 +28,7 @@ class SerialSource:
         self.info: DeviceInfoWire | None = None
         self.accepted_readings = 0
         self.rejected_readings = 0
+        self.pre_identification_rejections = 0
 
     @property
     def running(self) -> bool:
@@ -38,8 +39,8 @@ class SerialSource:
         if self.running:
             return
         self.connection_state, self.error = "CONNECTING", None
-        self.protocol, self.clock = SerialProtocol(), DeviceClock()
-        self.accepted_readings = self.rejected_readings = 0
+        self.protocol, self.clock = SerialProtocol(synchronize_start=True), DeviceClock()
+        self.accepted_readings = self.rejected_readings = self.pre_identification_rejections = 0
         self._stop.clear()
         transport = self.transport_factory()
         try:
@@ -75,6 +76,8 @@ class SerialSource:
                         self.clock.identify(message.boot_id)
                         self.info = message
                         self.connection_state = "WAITING_FOR_DATA"
+                        if self.error == "Sensor message received before device identification":
+                            self.error = None
                     elif isinstance(message, StatusWire):
                         if message.type == "error":
                             self.error = f"Device {message.code}: {message.message}"
@@ -82,12 +85,13 @@ class SerialSource:
                     elif isinstance(message, (VibrationWire, TemperatureWire)):
                         if self.info is None:
                             self.rejected_readings += 1
+                            self.pre_identification_rejections += 1
                             self.error = "Sensor message received before device identification"
                             continue
                         if message.type == "vibration" and not self.info.adxl345_ok:
                             self.rejected_readings += 1
                             continue
-                        if message.type == "temperature" and not self.info.ds18b20_ok:
+                        if message.type == "temperature" and not self.info.temperature_sensor_ok:
                             self.rejected_readings += 1
                             continue
                         try:
@@ -120,17 +124,24 @@ class SerialSource:
     async def stop(self) -> None:
         self._stop.set()
         transport, thread = self.transport, self.thread
-        if transport:
+        if thread:
+            await asyncio.to_thread(thread.join, 2.0)
+            if thread.is_alive():
+                if transport:
+                    try:
+                        await asyncio.to_thread(transport.close)
+                    except Exception:
+                        logger.exception("Serial close failed during stop")
+                await asyncio.to_thread(thread.join, 2.0)
+                if thread.is_alive():
+                    self.error = "Serial reader did not stop within four seconds"
+                    self.connection_state = "ERROR"
+                    return
+        elif transport:
             try:
                 await asyncio.to_thread(transport.close)
             except Exception:
                 logger.exception("Serial close failed during stop")
-        if thread:
-            await asyncio.to_thread(thread.join, 2.0)
-            if thread.is_alive():
-                self.error = "Serial reader did not stop within two seconds"
-                self.connection_state = "ERROR"
-                return
         self.thread, self.transport = None, None
         if self.connection_state != "ERROR":
             self.connection_state = "DISCONNECTED"

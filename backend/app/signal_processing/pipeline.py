@@ -32,7 +32,7 @@ def temperature_context(records: list[TemperatureRecord], session_id: str, sourc
     return (latest.temp_c if freshness == Freshness.FRESH else None), freshness, trend
 
 
-def process_window(vibration: list[VibrationRecord], temperature: list[TemperatureRecord], config: Settings, *, processed_at: datetime | None = None) -> tuple[FeatureWindow | None, FFTResult | None]:
+def process_window(vibration: list[VibrationRecord], temperature: list[TemperatureRecord], config: Settings, *, processed_at: datetime | None = None, target_rate_hz: float | None = None) -> tuple[FeatureWindow | None, FFTResult | None]:
     if not vibration:
         return None, None
     now = processed_at or datetime.now(timezone.utc)
@@ -40,7 +40,7 @@ def process_window(vibration: list[VibrationRecord], temperature: list[Temperatu
     records = selection.records
     if not records:
         return None, None
-    quality = sampling_quality(records, config.vibration_hz, config.processing_uniform_jitter_limit, config.processing_max_jitter, config.processing_max_gap_factor)
+    quality = sampling_quality(records, target_rate_hz if target_rate_hz is not None else config.vibration_hz, config.processing_uniform_jitter_limit, config.processing_max_jitter, config.processing_max_gap_factor)
     first = records[0]
     end = records[-1]
     state = selection.state

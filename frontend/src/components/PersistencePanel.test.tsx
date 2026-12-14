@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import PersistencePanel from './PersistencePanel'
-import { getStoredAlerts, getStoredFeatures, getStoredImpact, getStoredInferences, getStoredReadings, getStoredSession, getStoredSessions } from '../services/api'
-import type { DatabaseStatus } from '../types/api'
+import { getNotificationHistory, getStoredAlerts, getStoredFeatures, getStoredImpact, getStoredInferences, getStoredReadings, getStoredSession, getStoredSessions } from '../services/api'
+import type { DatabaseStatus, LiveNotification } from '../types/api'
 
-vi.mock('../services/api', () => ({ getStoredAlerts: vi.fn(), getStoredFeatures: vi.fn(), getStoredImpact: vi.fn(), getStoredInferences: vi.fn(), getStoredReadings: vi.fn(), getStoredSession: vi.fn(), getStoredSessions: vi.fn() }))
+vi.mock('../services/api', () => ({ getNotificationHistory: vi.fn(), getStoredAlerts: vi.fn(), getStoredFeatures: vi.fn(), getStoredImpact: vi.fn(), getStoredInferences: vi.fn(), getStoredReadings: vi.fn(), getStoredSession: vi.fn(), getStoredSessions: vi.fn() }))
 vi.mock('./VibrationChart', () => ({ default: ({ records }: { records: unknown[] }) => <p>Vibration chart records {records.length}</p> }))
 vi.mock('./TemperatureChart', () => ({ default: ({ records }: { records: unknown[] }) => <p>Temperature chart records {records.length}</p> }))
 vi.mock('./AnomalyScoreChart', () => ({ default: ({ history }: { history: { results: unknown[] } }) => <p>Score chart results {history.results.length}</p> }))
@@ -14,6 +14,7 @@ const database: DatabaseStatus = { state: 'AVAILABLE', available: true, initiali
 const session = { session_id: 's1', machine_id: 'M01', source: 'SIMULATED' as const, started_at: '2026-12-11T00:00:00Z', ended_at: '2026-12-11T00:01:00Z', status: 'STOPPED' as const, initial_scenario: 'NORMAL' as const, termination_reason: 'Acquisition stopped' }
 
 beforeEach(() => {
+  vi.mocked(getNotificationHistory).mockResolvedValue({ total: 0, events: [] })
   vi.mocked(getStoredSessions).mockResolvedValue({ limit: 20, offset: 0, total: 1, sessions: [session] })
   vi.mocked(getStoredSession).mockResolvedValue({ ...session, historical: true, vibration_count: 2, temperature_count: 1, feature_count: 1, inference_count: 1, event_count: 1 })
   vi.mocked(getStoredReadings).mockImplementation(async (_id, type) => ({ session_id: 's1', source: 'SIMULATED', historical: true, record_type: type, limit: 200, offset: 0, total: type === 'vibration' ? 2 : 1, records: type === 'vibration' ? [{ record_id: 'r1', source: 'SIMULATED' }, { record_id: 'r2', source: 'SIMULATED' }] : [{ record_id: 't1', source: 'SIMULATED' }] } as never))
@@ -26,6 +27,8 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 it('shows actual status and loads bounded historical charts after session selection', async () => {
   render(<PersistencePanel database={database} />)
+  fireEvent.change(screen.getByRole('combobox', { name: 'History source' }), { target: { value: 'LIVE_HARDWARE' } })
+  await waitFor(() => expect(getStoredSessions).toHaveBeenCalledWith(0, 'LIVE_HARDWARE', ''))
   expect(screen.getByText('AVAILABLE')).toBeTruthy()
   expect(screen.getByText(/Saved sensor records this run: 140/)).toBeTruthy()
   fireEvent.click(await screen.findByText(/M01 · s1 · SIMULATED · STOPPED/))
@@ -50,4 +53,19 @@ it('renders saved event and historical impact after selection', async () => {
   fireEvent.click(await screen.findByText(/ACTIVE · M01 · SIMULATED · session s1/))
   await waitFor(() => expect(getStoredImpact).toHaveBeenCalledWith('e1'))
   expect(await screen.findByText(/M02: 0.800/)).toBeTruthy()
+})
+
+it('searches loaded notification history and keeps interrupted distinct from recovery', async () => {
+  const interrupted: LiveNotification = { event_id: 'n1', event_type: 'TEMPERATURE_INTERRUPTED', severity: 'WARNING',
+    machine_id: 'M01', occurred_at: '2026-12-11T00:00:00Z', session_id: 's1', source: 'SIMULATED',
+    message: 'Temperature monitoring interrupted: stale reading', measured_values: { termination_reason: 'stale reading' },
+    threshold_c: null, provenance: 'SYNTHETIC_DEMONSTRATION', status: 'INTERRUPTED', related_event_id: 'n0', historical: true }
+  vi.mocked(getNotificationHistory).mockResolvedValue({ total: 1, events: [interrupted] })
+  render(<PersistencePanel database={database} />)
+  expect(await screen.findByText('TEMPERATURE INTERRUPTED')).toBeTruthy()
+  expect(screen.getByText('TEMPERATURE INTERRUPTED').closest('tr')?.querySelector('[data-tone="neutral"]')?.textContent).toBe('INTERRUPTED')
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search loaded events' }), { target: { value: 'nonmatching' } })
+  expect(screen.queryByText('TEMPERATURE INTERRUPTED')).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search loaded events' }), { target: { value: 'stale reading' } })
+  expect(screen.getByText('TEMPERATURE INTERRUPTED')).toBeTruthy()
 })

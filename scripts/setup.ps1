@@ -5,11 +5,24 @@ $backend = Join-Path $root 'backend'
 $frontend = Join-Path $root 'frontend'
 if (-not (Test-Path (Join-Path $backend 'requirements.txt'))) { throw 'Backend requirements missing.' }
 if (-not (Test-Path (Join-Path $frontend 'package-lock.json'))) { throw 'Frontend lockfile missing.' }
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw 'Python is unavailable. Install Python 3.13 manually.' }
 if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw 'Node.js/npm are unavailable. Install them manually.' }
 $python = Join-Path $backend '.venv\Scripts\python.exe'
 $newEnvironment = -not (Test-Path $python)
-if ($newEnvironment) { Push-Location $backend; try { python -m venv .venv } finally { Pop-Location } }
+if ($newEnvironment) {
+    $python313 = $null
+    $pythonOnPath = Get-Command python -ErrorAction SilentlyContinue
+    $candidates = @($env:EDGEGRAPH_PYTHON313, (Join-Path $env:USERPROFILE 'AppData\Local\Programs\Python\Python313\python.exe'),
+                    $pythonOnPath.Source, 'C:\Program Files\Python313\python.exe')
+    foreach ($candidate in $candidates) {
+        if (-not $candidate -or -not (Test-Path $candidate)) { continue }
+        $version = & $candidate -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $version -eq '3.13') { $python313 = $candidate; break }
+    }
+    if (-not $python313) { throw 'Python 3.13 is unavailable. Install it or set EDGEGRAPH_PYTHON313 before creating the backend environment.' }
+    Push-Location $backend
+    try { & $python313 -m venv .venv; if ($LASTEXITCODE -ne 0) { throw 'Python 3.13 environment creation failed.' } }
+    finally { Pop-Location }
+}
 if (-not (Test-Path $python)) { throw 'Could not create the backend virtual environment.' }
 if ($newEnvironment) {
     Push-Location $backend

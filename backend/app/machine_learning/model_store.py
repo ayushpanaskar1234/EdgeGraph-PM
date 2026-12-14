@@ -1,6 +1,7 @@
 """Trusted local Joblib artifact with checked metadata and atomic replacement."""
 
 import hashlib
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -14,6 +15,7 @@ from sklearn.ensemble import IsolationForest
 from app.core.config import Settings
 from app.schemas.machine_learning import ModelMetadata, ModelState, ModelStatus
 from app.schemas.processing import FEATURE_SCHEMA_VERSION, ML_FEATURE_COLUMNS
+from app.machine_learning.physical_vibration import PHYSICAL_VIBRATION_FEATURES, PHYSICAL_VIBRATION_SCHEMA
 
 MODEL_FILE = "isolation_forest.joblib"
 METADATA_FILE = "isolation_forest.metadata.json"
@@ -104,3 +106,82 @@ class ModelStore:
             applicability=meta.applicability if meta else None, feature_count=meta.feature_count if meta else None,
             feature_schema_version=meta.feature_schema_version if meta else None,
             training_window_count=meta.training_window_count if meta else None)
+
+
+class PhysicalModelStore:
+    """Separate, application-owned experimental artifact; never a synthetic fallback."""
+
+    def __init__(self, config: Settings):
+        self.directory = config.model_directory / "physical_vibration"
+        self.model: IsolationForest | None = None
+        self.metadata: dict | None = None
+        self.state = ModelState.NOT_TRAINED
+        self.reason: str | None = "Experimental physical model artifact is missing"
+
+    def load(self) -> None:
+        self.model, self.metadata = None, None
+        model_path = self.directory / "isolation_forest_v1.joblib"
+        metadata_path = self.directory / "isolation_forest_v1.metadata.json"
+        if not model_path.exists() or not metadata_path.exists():
+            self.state, self.reason = ModelState.NOT_TRAINED, "Experimental physical model artifact is missing"
+            return
+        try:
+            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if (meta.get("label") != "EXPERIMENTAL_PHYSICAL_VIBRATION" or
+                    meta.get("schema") != PHYSICAL_VIBRATION_SCHEMA or
+                    meta.get("feature_names") != list(PHYSICAL_VIBRATION_FEATURES) or
+                    meta.get("feature_count") != 9 or
+                    meta.get("model_file") != model_path.name or
+                    meta.get("training", {}).get("source") != "LIVE_HARDWARE" or
+                    meta.get("training", {}).get("training_windows", 0) < 150 or
+                    meta.get("training", {}).get("evaluation_windows", 0) < 50 or
+                    meta.get("training", {}).get("experimental_data_minimum_met") is not True or
+                    len(meta.get("training", {}).get("training_sessions", [])) != 3 or
+                    len(meta.get("training", {}).get("evaluation_sessions", [])) != 1 or
+                    set(meta["training"]["training_sessions"]) & set(meta["training"]["evaluation_sessions"]) or
+                    meta.get("model_sha256") != _hash(model_path)):
+                self.state, self.reason = ModelState.INCOMPATIBLE, "Physical model metadata or checksum is incompatible"
+                return
+            model = joblib.load(model_path)
+            hyper = meta.get("hyperparameters", {})
+            if (not isinstance(model, IsolationForest) or model.n_features_in_ != 9 or
+                    hyper != {"n_estimators": 150, "contamination": 0.03, "random_state": 42} or
+                    model.n_estimators != 150 or model.contamination != 0.03 or model.random_state != 42):
+                raise ValueError("Unexpected model type or feature count")
+        except Exception as exc:
+            self.state, self.reason = ModelState.LOAD_ERROR, f"Physical model load failed: {type(exc).__name__}"
+            return
+        self.model, self.metadata = model, meta
+        self.state, self.reason = ModelState.READY, None
+
+    def status(self) -> dict:
+        return {"state": self.state.value, "available": self.state == ModelState.READY,
+                "reason": self.reason, "model_id": "EXPERIMENTAL_PHYSICAL_VIBRATION" if self.metadata else None,
+                "model_version": PHYSICAL_VIBRATION_SCHEMA if self.metadata else None,
+                "applicability": "LIVE_HARDWARE", "feature_count": 9,
+                "feature_names": list(PHYSICAL_VIBRATION_FEATURES),
+                "training_windows": self.metadata["training"]["training_windows"] if self.metadata else None,
+                "evaluation_windows": self.metadata["training"]["evaluation_windows"] if self.metadata else None,
+                "live_inference_enabled": False,
+                "live_inference_reason": "Electrical rating, measured supply voltage and repeatable fixed mounting are unverified"}
+
+
+def select_model_status(source: str | None, synthetic: dict, physical: dict,
+                        operating_state: str, current_ready: bool) -> dict:
+    """Report source applicability without using either model as a fallback."""
+    if source == "SIMULATED":
+        active, reason = synthetic, synthetic["reason"]
+    elif source == "LIVE_HARDWARE":
+        active = physical
+        reason = physical["live_inference_reason"]
+        if operating_state != "STEADY_RUNNING":
+            reason = f"Operating state {operating_state} is not STEADY_RUNNING; {reason}"
+        if not physical["available"]:
+            reason = physical["reason"]
+    else:
+        active, reason = None, "REPLAYED is unsupported" if source == "REPLAYED" else "No active source"
+    return {"source": source, "active_model": active, "synthetic_model": synthetic,
+            "experimental_physical_model": physical, "operating_state": operating_state,
+            "current_inference_eligible": (source == "SIMULATED" and synthetic["available"] or
+                                           source == "LIVE_HARDWARE" and physical["available"] and physical.get("live_inference_enabled", False)) and current_ready,
+            "reason": reason}

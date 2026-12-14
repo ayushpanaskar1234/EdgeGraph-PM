@@ -1,18 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getHealth } from './api'
+import { afterEach, expect, it, vi } from 'vitest'
+import { verifyPhysicalHardware } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('health connection', () => {
-  it('returns a real successful health response', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: 'ok', service: 'EdgeGraph-PM', version: '0.1.0' }) })
-    vi.stubGlobal('fetch', fetchMock)
-    await expect(getHealth()).resolves.toEqual({ status: 'ok', service: 'EdgeGraph-PM', version: '0.1.0' })
-    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:8000/api/health', { cache: 'no-store' })
-  })
-
-  it('reports an unavailable backend', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    await expect(getHealth()).rejects.toThrow('Failed to fetch')
-  })
+it('shows FastAPI field-level 422 messages', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 422,
+    json: async () => ({ detail: [
+      { loc: ['body', 'current_evidence'], msg: 'String should have at least 8 characters' },
+      { loc: ['body', 'electrical_protection_description'], msg: 'Description is required' },
+    ] }) }))
+  await expect(verifyPhysicalHardware({} as never)).rejects.toThrow('current_evidence: String should have at least 8 characters; electrical_protection_description: Description is required')
 })

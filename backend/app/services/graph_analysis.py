@@ -7,6 +7,7 @@ from app.graph.engine import DependencyGraph
 from app.graph.impact import propagate
 from app.schemas.graph import GraphSnapshot, ImpactResponse, Machine, MachineDetail, MachineList
 from app.schemas.machine_learning import EvaluationState
+from app.schemas.sensor import DataSource
 from app.services.anomaly_detection import AnomalyDetectionService
 from app.services.processing import ProcessingService
 
@@ -33,7 +34,8 @@ class GraphAnalysisService:
         active = next((event for event in reversed(events) if event.status == "ACTIVE" and
                        event.machine_id == result.machine_id and event.source == result.source), None)
         if active:
-            return ImpactResponse(availability="ACTIVE", reason="Confirmed event remains active; raw prediction may be recovering",
+            label = "Experimental physical potential dependency impact; downstream failures are not measured" if result.source == DataSource.LIVE_HARDWARE else "Confirmed event remains active; raw prediction may be recovering"
+            return ImpactResponse(availability="ACTIVE", reason=label,
                                   event_id=active.event_id, event_status=active.status,
                                   affected=propagate(self.graph, active.machine_id), **base)
         if result.event_status == "PENDING":

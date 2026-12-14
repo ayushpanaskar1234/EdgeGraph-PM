@@ -42,6 +42,9 @@ it('calls BFS and DFS API and renders ordered traversal', async () => {
   await waitFor(() => expect(getGraphTraversal).toHaveBeenCalledWith('M01', 'DFS'))
   fireEvent.click(screen.getByText('Clear Traversal'))
   expect(screen.queryByText(/BFS: M01 →/)).toBeNull()
+  fireEvent.change(screen.getByLabelText('Inspect machine'), { target: { value: 'M02' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Reset view' }))
+  expect((screen.getByLabelText('Inspect machine') as HTMLSelectElement).value).toBe('M01')
 })
 
 it('separates no active and unavailable impact', () => {

@@ -46,6 +46,43 @@ class SessionRow(Base):
     __table_args__ = (Index("ix_sessions_machine_start", "machine_id", "started_at"),)
 
 
+class PhysicalSessionRow(Base):
+    __tablename__ = "physical_session_metadata"
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"), primary_key=True)
+    firmware_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    boot_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    temperature_sensor: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sensor_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    mounting_description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    calibration_status: Mapped[str] = mapped_column(String(24), default="UNCALIBRATED")
+    candidate_normal: Mapped[bool] = mapped_column(Boolean, default=False)
+    confirmed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    normal_confirmation: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class OperatingStateRow(Base):
+    __tablename__ = "physical_state_annotations"
+    annotation_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    state: Mapped[str] = mapped_column(String(24))
+    effective_ts_ms: Mapped[int] = mapped_column(Integer)
+    annotated_at_utc: Mapped[str] = mapped_column(String(40))
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    __table_args__ = (Index("ix_physical_state_session_time", "session_id", "effective_ts_ms", "annotated_at_utc"),)
+
+
+class TemperatureReferenceRow(Base):
+    __tablename__ = "physical_temperature_references"
+    reference_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("monitoring_sessions.session_id"))
+    recorded_at_utc: Mapped[str] = mapped_column(String(40))
+    source_ts_ms: Mapped[int] = mapped_column(Integer)
+    sensor_temp_c: Mapped[float] = mapped_column(Float)
+    reference_temp_c: Mapped[float] = mapped_column(Float)
+    instrument: Mapped[str] = mapped_column(String(160))
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
 class ReadingRow(Base):
     __tablename__ = "sensor_readings"
     record_id: Mapped[str] = mapped_column(String(40), primary_key=True)
@@ -117,6 +154,20 @@ class EventRow(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     __table_args__ = (Index("ix_events_machine_session_status", "machine_id", "session_id", "status"),
                       Index("ix_events_confirmed", "confirmed_at", "event_id"),)
+
+
+class NotificationRow(Base):
+    __tablename__ = "notification_events"
+    event_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(40))
+    severity: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    occurred_at: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (Index("ix_notifications_time", "occurred_at", "event_id"),
+                      Index("ix_notifications_session", "session_id", "status"),)
 
 
 class ImpactRow(Base):

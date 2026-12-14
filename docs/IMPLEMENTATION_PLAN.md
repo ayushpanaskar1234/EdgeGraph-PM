@@ -14,7 +14,8 @@ The 24-hour sum is an ambitious planning target, not a guarantee. Each phase req
 | 8 | React dashboard | 4h | 7 | Required responsive panels and provenance/physical labels; test loading, empty, error, disconnected and data rendering. |
 | 9 | Integration and testing | 2h | 3–8 | End-to-end simulation path and test suite; correct defects found, record actual outcomes. |
 | 10A | Firmware and serial software preparation | 3h target | 3, 9 | ESP32 sketch, bounded PySerial source, explicit connection API/UI, fake-transport tests; physical build and measurements remain unverified. |
-| 10B | Physical assembly and verification | To plan | 10A, actual parts | Verify exact wiring, compile/flash on identified board, measure actual cadence, loss, disconnect and restart behavior. Requires separate assignment. |
+| 10B.1 | Manual firmware compilation record | Reported | 10A, Arduino IDE | User reported a successful Verify/Compile with ESP32 Dev Module; record build and memory figures without claiming upload or physical verification. |
+| 10B | Physical assembly and verification | To plan | 10A, 10B.1, actual parts | Verify exact wiring and board identity, upload only to an identified board when separately authorized, and measure actual cadence, loss, disconnect and restart behavior. Requires separate assignment. |
 
 ## Mandatory MVP priority
 First deliver a truthful simulation path through common validation, features, a clearly labelled synthetic demonstration model, dependency impact, local API/database and dashboard. Preserve `SIMULATED` provenance through every stage. Then complete replay and live hardware support with measured behavior and the same interface. Do not present demonstration data or model performance as physical evidence.

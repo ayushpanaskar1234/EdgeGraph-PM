@@ -1,16 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { API_BASE_URL, changeScenario, getAlerts, getAnomalyHistory, getDatabaseStatus, getGraph, getHardwareStatus, getHealth, getLatest, getLatestAnomaly, getLatestFFT, getLatestFeatures, getModelMetadata, getModelStatus, getProcessingStatus, getSimulationStatus, getSystemStatus, getTemperatureHistory, getVibrationHistory, startSimulation, stopSimulation } from '../services/api'
+import { API_BASE_URL, changeScenario, getAlerts, getAnomalyHistory, getDatabaseStatus, getGraph, getHardwareStatus, getHealth, getLatest, getLatestAnomaly, getLatestFFT, getLatestFeatures, getModelMetadata, getModelStatus, getModelSelection, getProcessingStatus, getSimulationStatus, getSystemStatus, getTemperatureHistory, getVibrationHistory, startSimulation, stopSimulation } from '../services/api'
 import type { AnomalyHistory, ModelMetadataResponse, Scenario, SimulationStatus } from '../types/api'
 import AppShell, { pageForPath, type PagePath } from '../components/layout/AppShell'
+import { NotificationProvider } from '../components/notifications/NotificationProvider'
+import ReportDownload from '../components/ReportDownload'
 import { LiveMonitoringPage, OverviewPage, SettingsPage, SignalAnalysisPage, TemperatureAdvisoryPanel, type WorkspaceData } from './WorkspacePages'
 
 const AIMonitoringPanel = lazy(() => import('../components/AIMonitoringPanel'))
+const PhysicalInferencePanel = lazy(() => import('../components/PhysicalInferencePanel'))
 const MachineGraphPanel = lazy(() => import('../components/MachineGraphPanel'))
 const PersistencePanel = lazy(() => import('../components/PersistencePanel'))
 
 type Connection = 'checking' | 'connected' | 'disconnected'
 type Snapshot = WorkspaceData & { metadata: ModelMetadataResponse | null; anomalyHistory: AnomalyHistory | null }
-const blank = (): Snapshot => ({ health: null, system: null, latest: null, processing: null, features: null, fft: null, vibrationHistory: null, temperatureHistory: null, model: null, metadata: null, anomaly: null, anomalyHistory: null, alerts: null, graph: null, database: null, simulation: null, hardware: null })
+const blank = (): Snapshot => ({ health: null, system: null, latest: null, processing: null, features: null, fft: null, vibrationHistory: null, temperatureHistory: null, model: null, modelSelection: null, metadata: null, anomaly: null, anomalyHistory: null, alerts: null, graph: null, database: null, simulation: null, hardware: null })
 const scenarios: { value: Scenario; label: string }[] = [
   { value: 'NORMAL', label: 'Normal' },
   { value: 'ABNORMAL_VIBRATION', label: 'Abnormal Vibration' },
@@ -45,9 +48,9 @@ export default function Dashboard() {
     if (polling.current === requestRevision) return
     polling.current = requestRevision
     try {
-      const [health, system, latest, processing, features, model, anomaly, database] = await Promise.all([
+      const [health, system, latest, processing, features, model, modelSelection, anomaly, database] = await Promise.all([
         getHealth(), getSystemStatus(), getLatest(), getProcessingStatus(), getLatestFeatures(),
-        getModelStatus(), getLatestAnomaly(), getDatabaseStatus().catch(() => null),
+        getModelStatus(), getModelSelection(), getLatestAnomaly(), getDatabaseStatus().catch(() => null),
       ])
       const sameSession = latest.session_id === system.session_id
       const scopedLatest = sameSession ? latest : null
@@ -75,7 +78,7 @@ export default function Dashboard() {
       }
       if (!active.current || requestRevision !== revision.current) return
       setData(previous => ({ ...(previous.system?.session_id === system.session_id ? previous : blank()), health, system,
-        latest: scopedLatest, processing, features: scopedFeatures, model, anomaly: scopedAnomaly, database, ...extra }))
+        latest: scopedLatest, processing, features: scopedFeatures, model, modelSelection, anomaly: scopedAnomaly, database, ...extra }))
       setConnection('connected')
       setError(null)
       if (!pendingRef.current) setScenarioChoice(system.scenario)
@@ -120,8 +123,8 @@ export default function Dashboard() {
   const hardwareRunning = view.system?.active_data_source === 'LIVE_HARDWARE'
   const controls = <section className="control-bar" aria-label="Simulation controls"><span className="control-label">SIMULATION CONTROLS</span>
     <label className="text-xs text-slate-300">Scenario <select aria-label="Scenario" value={scenarioChoice} disabled={!online || pending || hardwareRunning} onChange={event => void act(() => changeScenario(event.target.value as Scenario))}>{scenarios.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <button disabled={!online || pending || running} onClick={() => void act(() => startSimulation(scenarioChoice))} className="bg-sky-400 text-slate-950">Start Simulation</button>
-    <button disabled={!online || pending || !simulationRunning} onClick={() => void act(stopSimulation)} className="border border-slate-500 text-slate-100">Stop Simulation</button>
+    <button disabled={!online || pending || running} onClick={() => void act(() => startSimulation(scenarioChoice))} className="btn-primary">Start Simulation</button>
+    <button disabled={!online || pending || !simulationRunning} onClick={() => void act(stopSimulation)} className="btn-secondary">Stop Simulation</button>
     <span className="control-meta">{view.system?.active_data_source ?? 'NO ACTIVE SOURCE'} · {running ? 'RUNNING' : online ? 'STOPPED' : 'UNAVAILABLE'} · Session {view.system?.session_id?.slice(0, 8) ?? 'none'} · Accepted {view.system?.accepted_count ?? '—'} · Rejected {view.system?.rejected_count ?? '—'}</span>
   </section>
 
@@ -130,14 +133,22 @@ export default function Dashboard() {
   else if (page === '/monitoring') content = <LiveMonitoringPage data={view} />
   else if (page === '/signal-analysis') content = <SignalAnalysisPage data={view} />
   else if (page === '/diagnostics') content = view.model && view.metadata && view.anomaly && view.anomalyHistory && view.alerts
-    ? <div className="space-y-5">{hardwareRunning && <section className="panel" role="status"><h2>Physical model not calibrated</h2><p className="mt-2 text-sm text-amber-200">The available Isolation Forest is trained on synthetic data only. Physical readings may be plotted and processed, but they cannot produce a current model classification or dependency impact.</p></section>}<TemperatureAdvisoryPanel advisory={view.system?.temperature_advisory} /><AIMonitoringPanel model={view.model} metadata={view.metadata} anomaly={view.anomaly} history={view.anomalyHistory} alerts={view.alerts} /></div>
+    ? <div className="space-y-5"><PhysicalInferencePanel selection={view.modelSelection} hardware={view.hardware} anomaly={view.anomaly} onChanged={refresh} /><TemperatureAdvisoryPanel advisory={view.system?.temperature_advisory} /><AIMonitoringPanel model={view.model} metadata={view.metadata} anomaly={view.anomaly} history={view.anomalyHistory} alerts={view.alerts} /></div>
     : <section className="panel"><h2>AI diagnostics</h2><p className="mt-3 text-sm text-slate-400">{online ? 'Loading model assessment…' : 'Model assessment unavailable while the API is disconnected.'}</p></section>
   else if (page === '/network') content = view.graph ? <MachineGraphPanel graph={view.graph} /> : <section className="panel"><h2>Machine Dependency Network</h2><p className="mt-3 text-sm text-slate-400">{online ? 'Loading graph…' : 'Graph unavailable while the API is disconnected.'}</p></section>
-  else if (page === '/history') content = online ? <PersistencePanel database={view.database} /> : <section className="panel"><h2>SQLite persistence and history</h2><p className="mt-3 text-sm text-slate-400">History unavailable while the API is disconnected.</p></section>
+  else if (page === '/history') content = online ? <PersistencePanel database={view.database} advisory={view.system?.temperature_advisory} /> : <section className="panel"><h2>SQLite persistence and history</h2><p className="mt-3 text-sm text-slate-400">History unavailable while the API is disconnected.</p></section>
   else content = <SettingsPage data={view} connection={connection} retry={() => void refresh()} onChanged={refresh} />
 
-  return <AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls}>
+  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls}>
+    {online && page !== '/settings' && <div className="mb-4 flex flex-wrap gap-2" aria-label="Reports and exports">
+      {page === '/' && <ReportDownload report sessionId={view.system?.session_id} />}
+      {page === '/monitoring' && <ReportDownload kind="readings" sessionId={view.system?.session_id} />}
+      {page === '/signal-analysis' && <ReportDownload kind="features" sessionId={view.system?.session_id} />}
+      {page === '/diagnostics' && <ReportDownload kind="inferences" sessionId={view.system?.session_id} />}
+      {page === '/network' && <ReportDownload kind="dependencies" sessionId={view.system?.session_id} />}
+      {page === '/history' && <><ReportDownload kind="alerts" sessionId={view.system?.session_id} /><ReportDownload report sessionId={view.system?.session_id} /></>}
+    </div>}
     {error && <p role="alert" className="mb-5 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-sm text-rose-200">{error} {connection === 'disconnected' && <>Check the backend at {API_BASE_URL}, then retry from System Settings.</>}</p>}
-    <Suspense fallback={<section className="panel"><h2>Loading workspace</h2><p className="mt-2 text-sm text-slate-400">Preparing this view…</p></section>}>{content}</Suspense>
-  </AppShell>
+    <Suspense fallback={<section className="panel" role="status"><h2>Loading workspace</h2><p className="loading-state mt-2 text-sm">Preparing this view…</p></section>}>{content}</Suspense>
+  </AppShell></NotificationProvider>
 }

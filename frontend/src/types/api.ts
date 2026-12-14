@@ -15,11 +15,14 @@ export interface SerialPortList { ports: SerialPortInfo[] }
 export interface HardwareStatus {
   implemented: true; connection_state: HardwareConnectionState; port: string | null; baud_rate: number | null
   device_identified: boolean; firmware_version: string | null; boot_id: string | null
-  adxl345_initialized: boolean | null; ds18b20_initialized: boolean | null; session_id: string | null
+  adxl345_initialized: boolean | null; temperature_sensor_type: 'DS18B20' | 'NTC_THERMISTOR' | null
+  temperature_sensor_initialized: boolean | null; ds18b20_initialized: boolean | null; session_id: string | null
+  vibration_target_hz: number | null; temperature_target_hz: number | null
   vibration_freshness: Freshness; temperature_freshness: Freshness
   latest_vibration_at: string | null; latest_temperature_at: string | null
-  accepted_messages: number; rejected_messages: number; accepted_readings: number; rejected_readings: number
-  error: string | null
+  accepted_messages: number; rejected_messages: number; protocol_rejection_counts: Record<string, number>
+  accepted_readings: number; rejected_readings: number; pre_identification_rejections: number; startup_sync_discards: number; startup_boot_messages: number
+  protocol_error: string | null; error: string | null
 }
 
 interface SensorBase {
@@ -67,6 +70,13 @@ export interface TemperatureAdvisory {
   evaluated_at: string | null
   suggested_inspection: string | null
   reason: string | null
+}
+
+export interface LiveNotification {
+  event_id: string; event_type: string; severity: 'INFO' | 'WARNING' | 'CRITICAL' | 'RECOVERY'
+  machine_id: string; occurred_at: string; session_id: string | null; source: DataSource | null
+  message: string; measured_values: Record<string, unknown>; threshold_c: number | null
+  provenance: string | null; status: 'ACTIVE' | 'RESOLVED' | 'INTERRUPTED'; related_event_id: string | null; historical: boolean
 }
 
 export interface SystemStatus {
@@ -245,6 +255,30 @@ export interface ModelStatus {
   training_window_count: number | null
 }
 
+export interface PhysicalModelStatus {
+  state: ModelState; available: boolean; reason: string | null; model_id: string | null
+  model_version: string | null; applicability: 'LIVE_HARDWARE'; feature_count: 9
+  feature_names: string[]; training_windows: number | null; evaluation_windows: number | null
+  live_inference_enabled: boolean; live_inference_reason: string | null
+  hardware_verification_status?: 'UNVERIFIED' | 'USER_CONFIRMED'; verification_checked_at?: string | null
+}
+export interface ModelSelection {
+  source: DataSource | null; active_model: ModelStatus | PhysicalModelStatus | null
+  synthetic_model: ModelStatus; experimental_physical_model: PhysicalModelStatus
+  operating_state: string; current_inference_eligible: boolean; reason: string | null
+}
+export interface HistoricalPhysicalAssessment {
+  provenance: 'EXPERIMENTAL_PHYSICAL_VIBRATION'; assessment_kind: 'HISTORICAL_OFFLINE'
+  source: 'LIVE_HARDWARE'; session_id: string; model_version: string; current_inference: false
+  feature_count: 9; operating_state: 'STEADY_RUNNING'; evaluated_windows: number
+  normal_predictions: number; anomaly_predictions: number
+  decision_score: { min: number; max: number; mean: number; median: number }
+  results: { window_id: string; classification: 'NORMAL' | 'ANOMALY'; decision_score: number; event_status: string; historical: true }[]
+  confirmed_events: number; resolved_events: number
+  historical_impact: { availability: string; affected: { machine_id: string; dependency_impact_index: number }[]; limitation: string }
+  limitations: string[]
+}
+
 export interface FeatureReference { median: number; q05: number; q25: number; q75: number; q95: number }
 export interface ScenarioEvaluation { scenario: string; evaluated: number; normal_predictions: number; anomaly_predictions: number; median_score: number | null; min_score: number | null; max_score: number | null }
 export interface ModelMetadata { model_id: string; model_version: string; trained_at: string; training_provenance: string; applicability: string; feature_schema_version: number; feature_names: string[]; feature_count: number; training_window_count: number; evaluation: ScenarioEvaluation[]; reference: Record<string, FeatureReference> }
@@ -253,13 +287,14 @@ export interface FeatureDeviation { feature: string; observed: number; reference
 export interface AnomalyResult {
   window_id: string; machine_id: string; session_id: string; source: DataSource; feature_schema_version: number
   inferred_at: string; model_id: string; model_version: string; raw_prediction: 1 | -1
+  model_provenance?: string | null
   classification: 'NORMAL' | 'ANOMALY'; decision_function_score: number; decision_boundary: number
   feature_ready: boolean; historical: boolean; deviations: FeatureDeviation[]
   suggested_inspection: string | null; event_status: 'NONE' | 'PENDING' | 'CONFIRMED' | 'CONTINUING' | 'RESOLVED'; event_id: string | null
 }
 export interface AnomalyLatest { state: EvaluationState; machine_condition: 'NORMAL' | 'ANOMALY' | 'NOT_EVALUATED' | 'STALE' | 'MODEL_UNAVAILABLE'; historical: boolean; result: AnomalyResult | null; reason: string | null }
 export interface AnomalyHistory { machine_id: 'M01'; session_id: string | null; limit: number; results: AnomalyResult[] }
-export interface AnomalyEvent { event_id: string; machine_id: string; session_id: string; source: DataSource; first_detected_at: string; confirmed_at: string; last_updated_at: string; resolved_at: string | null; model_id: string; model_version: string; status: 'ACTIVE' | 'RESOLVED' | 'ENDED'; resolution_reason: string | null; latest_score: number; observed_issues: string[]; suggested_inspection: string }
+export interface AnomalyEvent { event_id: string; machine_id: string; session_id: string; source: DataSource; first_detected_at: string; confirmed_at: string; last_updated_at: string; resolved_at: string | null; model_id: string; model_version: string; model_provenance?: string | null; status: 'ACTIVE' | 'RESOLVED' | 'ENDED'; resolution_reason: string | null; latest_score: number; observed_issues: string[]; suggested_inspection: string }
 export interface AlertsResponse { limit: number; events: AnomalyEvent[] }
 
 export interface GraphMachine {

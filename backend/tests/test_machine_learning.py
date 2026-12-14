@@ -134,9 +134,9 @@ def test_live_inference_event_confirmation_resolution_and_session_isolation(trai
             if index == 2:
                 assert len(service.alerts(100).events) == 1
                 service.unavailable(EvaluationState.INVALID_FEATURES, "Scenario changes inside window")
-                assert service.alerts(100).events[0].status == "ACTIVE"
+                assert service.alerts(100).events[0].status == "ENDED"
             if index == 5:
-                assert service.alerts(100).events[0].status == "RESOLVED"
+                assert service.alerts(100).events[0].status == "ENDED"
             if index == 0:
                 await service.consume(window)
                 assert len(service.history(100, "live").results) == 1
@@ -147,6 +147,41 @@ def test_live_inference_event_confirmation_resolution_and_session_isolation(trai
         manager.ingestion.begin_session("new", DataSource.SIMULATED)
         assert service.latest(ProcessingState.WAITING_FOR_DATA).result is None
         await manager.stop()
+    asyncio.run(run())
+
+
+def test_measured_normal_predictions_resolve_active_event(trained) -> None:
+    config, metadata = trained
+
+    class PredictSequence:
+        def __init__(self):
+            self.values = [-1, -1, 1, 1, 1]
+        def predict(self, _):
+            return np.array([self.values.pop(0)])
+        def decision_function(self, _):
+            return np.array([-0.1])
+
+    async def run():
+        manager = AcquisitionManager(config)
+        manager.session_id = "measured-recovery"
+        manager.ingestion.begin_session("measured-recovery", DataSource.SIMULATED)
+        manager.simulation._tasks = [asyncio.create_task(asyncio.sleep(3600))]
+        manager.ingestion.ingest({"version": 1, "type": "vibration", "machine_id": "M01",
+            "session_id": "measured-recovery", "source": "SIMULATED", "scenario": "NORMAL", "ts_ms": 0,
+            "ax_g": 0.1, "ay_g": 0.1, "az_g": 1.0})
+        store = SimpleNamespace(state=ModelState.READY, model=PredictSequence(), metadata=metadata, reason=None)
+        service = AnomalyDetectionService(manager, store, config)
+        windows = generate_dataset(5, 3000, Scenario.NORMAL, config).windows
+        for index, window in enumerate(windows):
+            await service.consume(window.model_copy(update={"session_id": "measured-recovery", "window_id": f"recovery-{index}"}))
+            events = service.alerts(100).events
+            if index == 0:
+                assert not events
+            else:
+                assert events[0].status == ("RESOLVED" if index == 4 else "ACTIVE")
+        assert service.alerts(100).events[0].resolution_reason == "Three consecutive eligible normal predictions"
+        await manager.stop()
+
     asyncio.run(run())
 
 

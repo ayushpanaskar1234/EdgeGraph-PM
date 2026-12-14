@@ -13,25 +13,32 @@ if TYPE_CHECKING:
 from app.core.config import Settings
 from app.machine_learning.explanations import describe
 from app.machine_learning.feature_vector import extract_vector
-from app.machine_learning.model_store import ModelStore
+from app.machine_learning.model_store import ModelStore, PhysicalModelStore
+from app.machine_learning.physical_vibration import PHYSICAL_VIBRATION_SCHEMA
 from app.schemas.machine_learning import (
     AlertsResponse, AnomalyEvent, AnomalyHistory, AnomalyLatest, AnomalyResult, EvaluationState, ModelState,
 )
 from app.schemas.processing import FeatureWindow, ProcessingState
 from app.schemas.sensor import DataSource, Freshness
 from app.services.acquisition import AcquisitionManager
+from app.services.physical_live_gate import PhysicalLiveGate
+import math
 
 
 class AnomalyDetectionService:
     def __init__(self, acquisition: AcquisitionManager, model_store: ModelStore, config: Settings,
-                 writer: "PersistenceWriter | None" = None):
+                 writer: "PersistenceWriter | None" = None,
+                 physical_store: PhysicalModelStore | None = None,
+                 physical_gate: PhysicalLiveGate | None = None):
         self.acquisition, self.store, self.config = acquisition, model_store, config
+        self.physical_store, self.physical_gate = physical_store, physical_gate
         self.writer = writer
         self._lock = RLock()
         self._results: deque[AnomalyResult] = deque(maxlen=config.ml_result_history_size)
         self._events: deque[AnomalyEvent] = deque(maxlen=config.ml_event_history_size)
         self._seen: deque[tuple[str, str]] = deque(maxlen=config.ml_result_history_size)
         self._session: str | None = None
+        self._model_identity: tuple[str, str] | None = None
         self._anomalies = 0
         self._normals = 0
         self._first_anomaly_at: datetime | None = None
@@ -53,9 +60,9 @@ class AnomalyDetectionService:
         self._anomalies = self._normals = 0
         self._first_anomaly_at = None
 
-    def unavailable(self, state: EvaluationState, reason: str) -> None:
+    def unavailable(self, state: EvaluationState, reason: str, end_event: bool = False) -> None:
         with self._lock:
-            if state in (EvaluationState.NOT_EVALUATED, EvaluationState.STALE,
+            if end_event or self._active_event is not None or state in (EvaluationState.NOT_EVALUATED, EvaluationState.STALE,
                          EvaluationState.MODEL_UNAVAILABLE, EvaluationState.INCOMPATIBLE_SOURCE, EvaluationState.ERROR):
                 self._end_event(reason)
             elif state in (EvaluationState.WAITING_FOR_DATA, EvaluationState.INVALID_FEATURES):
@@ -67,24 +74,48 @@ class AnomalyDetectionService:
             if window.session_id != self._session:
                 self._end_event("Acquisition session changed")
                 self._session = window.session_id
-            if window.status != ProcessingState.READY or not window.feature_ready:
-                self.unavailable(EvaluationState.INVALID_FEATURES, window.reason or "Feature window is not ready")
+            physical = window.source == DataSource.LIVE_HARDWARE
+            if physical:
+                if self.physical_store is None or self.physical_gate is None:
+                    self.unavailable(EvaluationState.MODEL_UNAVAILABLE, "Physical inference service unavailable", end_event=True)
+                    return
+                vector, reason = self.physical_gate.check_window(window)
+                if reason:
+                    state = EvaluationState.INVALID_FEATURES if window.status != ProcessingState.READY or reason in (
+                        "invalid_sampling", "missing_vibration_features", "nonfinite_vibration_features",
+                        "invalid_vibration_features", "stored_feature_mismatch", "incompatible_stored_schema") else EvaluationState.NOT_EVALUATED
+                    self.unavailable(state, reason, end_event=True)
+                    return
+                model = self.physical_store.model
+                model_id, model_version = "EXPERIMENTAL_PHYSICAL_VIBRATION", PHYSICAL_VIBRATION_SCHEMA
+                provenance = "EXPERIMENTAL_PHYSICAL_VIBRATION"
+                deviations, action = [], "Review physical vibration and mounting; experimental model only"
+            elif window.source == DataSource.SIMULATED:
+                if window.status != ProcessingState.READY or not window.feature_ready:
+                    self.unavailable(EvaluationState.INVALID_FEATURES, window.reason or "Feature window is not ready")
+                    return
+                if self.store.state != ModelState.READY or self.store.model is None or self.store.metadata is None:
+                    self.unavailable(EvaluationState.MODEL_UNAVAILABLE, self.store.reason or "Model unavailable")
+                    return
+                try:
+                    vector = extract_vector(window)
+                except ValueError as exc:
+                    self.unavailable(EvaluationState.INVALID_FEATURES, str(exc))
+                    return
+                model = self.store.model
+                model_id, model_version = self.store.metadata.model_id, self.store.metadata.model_version
+                provenance = "SYNTHETIC_DEMONSTRATION"
+                deviations, action = describe(vector, self.store.metadata)
+            else:
+                self.unavailable(EvaluationState.INCOMPATIBLE_SOURCE, "No compatible model for this source")
                 return
-            if self.store.state != ModelState.READY or self.store.model is None or self.store.metadata is None:
-                self.unavailable(EvaluationState.MODEL_UNAVAILABLE, self.store.reason or "Model unavailable")
-                return
-            if window.source != DataSource.SIMULATED:
-                self.unavailable(EvaluationState.INCOMPATIBLE_SOURCE, "Synthetic model supports SIMULATED data only")
-                return
-            key = (window.window_id, self.store.metadata.model_version)
+            identity = (model_id, model_version)
+            if identity != self._model_identity:
+                self._end_event("Applicable model changed")
+                self._model_identity = identity
+            key = (window.window_id, model_version)
             if key in self._seen:
                 return
-            try:
-                vector = extract_vector(window)
-            except ValueError as exc:
-                self.unavailable(EvaluationState.INVALID_FEATURES, str(exc))
-                return
-            model, metadata = self.store.model, self.store.metadata
         try:
             prediction, score = await asyncio.to_thread(
                 lambda: (int(model.predict(vector.reshape(1, -1))[0]), float(model.decision_function(vector.reshape(1, -1))[0])))
@@ -97,14 +128,19 @@ class AnomalyDetectionService:
         if self.acquisition.ingestion.freshness(window.session_id, "vibration") != Freshness.FRESH:
             self.unavailable(EvaluationState.STALE, "Vibration data became stale during inference")
             return
-        if prediction not in (1, -1):
+        if physical and self.physical_gate:
+            _, reason = self.physical_gate.check_window(window)
+            if reason:
+                self.unavailable(EvaluationState.NOT_EVALUATED, reason, end_event=True)
+                return
+        if prediction not in (1, -1) or not math.isfinite(score):
             self.unavailable(EvaluationState.ERROR, "Unexpected model prediction")
             return
-        deviations, action = describe(vector, metadata)
         now = datetime.now(timezone.utc)
         result = AnomalyResult(window_id=window.window_id, machine_id=window.machine_id, session_id=window.session_id,
             source=window.source, feature_schema_version=window.feature_schema_version, inferred_at=now,
-            model_id=metadata.model_id, model_version=metadata.model_version, raw_prediction=prediction,
+            model_id=model_id, model_version=model_version, model_provenance=provenance,
+            raw_prediction=prediction,
             classification="NORMAL" if prediction == 1 else "ANOMALY", decision_function_score=score,
             deviations=deviations, suggested_inspection=action if prediction == -1 else None)
         changed_event: AnomalyEvent | None = None
@@ -129,7 +165,8 @@ class AnomalyDetectionService:
                     event = AnomalyEvent(event_id=str(uuid4()), machine_id=window.machine_id,
                         session_id=window.session_id, source=window.source,
                         first_detected_at=self._first_anomaly_at, confirmed_at=now, last_updated_at=now,
-                        model_id=metadata.model_id, model_version=metadata.model_version, status="ACTIVE",
+                        model_id=model_id, model_version=model_version,
+                        model_provenance=provenance, status="ACTIVE",
                         latest_score=score, observed_issues=[d.feature for d in deviations], suggested_inspection=action)
                     self._events.append(event)
                     self._active_event = event
@@ -162,17 +199,21 @@ class AnomalyDetectionService:
     def latest(self, processing_state: ProcessingState | None = None, current_window_id: str | None = None) -> AnomalyLatest:
         session = self.acquisition.session_id
         running = self.acquisition.running
+        physical = self.acquisition.active_source == DataSource.LIVE_HARDWARE
+        physical_reason = self.physical_gate.reason(session) if physical and self.physical_gate else None
         with self._lock:
             result = next((r for r in reversed(self._results) if r.session_id == session), None)
             if not running:
                 state, condition, reason = EvaluationState.NOT_EVALUATED, "NOT_EVALUATED", "Acquisition stopped"
             elif self._session != session:
                 state, condition, reason = EvaluationState.WAITING_FOR_DATA, "NOT_EVALUATED", "Awaiting a feature window for the active session"
+            elif physical and physical_reason:
+                state, condition, reason = EvaluationState.NOT_EVALUATED, "NOT_EVALUATED", physical_reason
             elif processing_state == ProcessingState.STALE:
                 state, condition, reason = EvaluationState.STALE, "STALE", "Vibration data is stale"
             elif processing_state is not None and processing_state != ProcessingState.READY:
                 state, condition, reason = EvaluationState.WAITING_FOR_DATA, "NOT_EVALUATED", f"Processing: {processing_state.value}"
-            elif self.store.state != ModelState.READY:
+            elif not physical and self.store.state != ModelState.READY:
                 state, condition, reason = EvaluationState.MODEL_UNAVAILABLE, "MODEL_UNAVAILABLE", self.store.reason
             elif self._state not in (EvaluationState.READY, EvaluationState.NOT_EVALUATED) and self._session == session:
                 state, condition, reason = self._state, "NOT_EVALUATED", self._reason

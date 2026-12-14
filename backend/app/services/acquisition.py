@@ -167,13 +167,22 @@ class AcquisitionManager:
             firmware_version=self.hardware.info.firmware_version if self.hardware.info else None,
             boot_id=self.hardware.info.boot_id if self.hardware.info else None,
             adxl345_initialized=self.hardware.info.adxl345_ok if self.hardware.info else None,
-            ds18b20_initialized=self.hardware.info.ds18b20_ok if self.hardware.info else None,
+            temperature_sensor_type=self.hardware.info.temperature_sensor if self.hardware.info else None,
+            temperature_sensor_initialized=self.hardware.info.temperature_sensor_ok if self.hardware.info else None,
+            ds18b20_initialized=self.hardware.info.ds18b20_ok if self.hardware.info and self.hardware.info.temperature_sensor == "DS18B20" else None,
+            vibration_target_hz=self.hardware.info.vibration_target_hz if self.hardware.info else None,
+            temperature_target_hz=self.hardware.info.temperature_target_hz if self.hardware.info else None,
             session_id=session, vibration_freshness=vf, temperature_freshness=tf,
             latest_vibration_at=vibration.host_received_at.isoformat() if vibration else None,
             latest_temperature_at=temperature.host_received_at.isoformat() if temperature else None,
             accepted_messages=self.hardware.protocol.accepted, rejected_messages=self.hardware.protocol.rejected,
+            protocol_rejection_counts=self.hardware.protocol.rejection_counts.copy(),
             accepted_readings=self.hardware.accepted_readings, rejected_readings=self.hardware.rejected_readings,
-            error=self.hardware.error or self.hardware.protocol.last_error)
+            pre_identification_rejections=self.hardware.pre_identification_rejections,
+            startup_sync_discards=self.hardware.protocol.startup_sync_discards,
+            startup_boot_messages=self.hardware.protocol.startup_boot_messages,
+            protocol_error=self.hardware.protocol.last_error,
+            error=self.hardware.error)
 
     def simulation_status(self) -> SimulationStatus:
         return SimulationStatus(

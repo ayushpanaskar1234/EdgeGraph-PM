@@ -5,13 +5,38 @@ $python = Join-Path $root 'backend\.venv\Scripts\python.exe'
 $vite = Join-Path $root 'frontend\node_modules\vite\bin\vite.js'
 $model = Join-Path $root 'backend\data\models\isolation_forest.joblib'
 $metadata = Join-Path $root 'backend\data\models\isolation_forest.metadata.json'
+$physicalModel = Join-Path $root 'backend\data\models\physical_vibration\isolation_forest_v1.joblib'
+$physicalMetadata = Join-Path $root 'backend\data\models\physical_vibration\isolation_forest_v1.metadata.json'
 $stateDir = Join-Path $root '.run'
 $stateFile = Join-Path $stateDir 'processes.json'
 if (-not (Test-Path $python)) { throw "Backend environment missing. Run .\scripts\setup.ps1 first." }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is unavailable.' }
 if (-not (Test-Path $vite)) { throw "Frontend dependencies missing. Run .\scripts\setup.ps1 first." }
-if (-not (Test-Path $model) -or -not (Test-Path $metadata)) { throw "Demonstration model missing. Run .\scripts\train-model.ps1 first." }
-if (Test-Path $stateFile) { throw "Launcher state exists. Run .\scripts\stop.ps1 and retry." }
+if (-not (Test-Path $model) -or -not (Test-Path $metadata)) {
+    Write-Warning 'Synthetic model artifact is missing. The API will start with model NOT_TRAINED; run .\scripts\train-model.ps1 when a synthetic demonstration is needed.'
+}
+if (-not (Test-Path $physicalModel) -or -not (Test-Path $physicalMetadata)) {
+    Write-Warning 'Experimental physical model artifact is missing. Historical physical assessment will be unavailable; live physical inference remains disabled.'
+}
+if (Test-Path $stateFile) {
+    try { $previous = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw 'Launcher state is unreadable. Inspect .run\processes.json before changing it.' }
+    $trackedActive = $false
+    foreach ($entry in @($previous.backend, $previous.frontend)) {
+        if ($null -eq $entry -or $null -eq $entry.id -or $null -eq $entry.started) {
+            throw 'Launcher state is incomplete. Inspect .run\processes.json before changing it.'
+        }
+        $tracked = Get-Process -Id $entry.id -ErrorAction SilentlyContinue
+        if ($null -ne $tracked) {
+            try {
+                if ($tracked.StartTime.ToUniversalTime().ToString('o') -eq ([datetime]$entry.started).ToUniversalTime().ToString('o')) { $trackedActive = $true }
+            } catch { }
+        }
+    }
+    if ($trackedActive) { throw 'A tracked launcher process is still running. Run .\scripts\stop.ps1 before starting again.' }
+    Remove-Item -LiteralPath $stateFile
+    Write-Host 'Removed stale launcher state; no processes were stopped.'
+}
 foreach ($port in @(8000, 5173)) {
     $client = [System.Net.Sockets.TcpClient]::new()
     try {

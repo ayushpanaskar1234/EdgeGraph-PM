@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+import pytest
 from types import SimpleNamespace
 
 from app.core.config import Settings
@@ -67,6 +68,38 @@ def test_physical_source_has_no_synthetic_temperature_threshold():
     result = advisory.latest()
     assert result.state == "NOT_CONFIGURED"
     assert result.warning_threshold_c is None
+
+
+def test_experimental_physical_temperature_advisory_is_explicit_and_independent():
+    clock, ingestion, manager, advisory = advisory_fixture()
+    manager.session_id = "physical-fixture"
+    ingestion.begin_session(manager.session_id, DataSource.LIVE_HARDWARE)
+    manager.active_source = DataSource.LIVE_HARDWARE
+    manager.hardware = SimpleNamespace(running=True, info=SimpleNamespace(boot_id="fixture"))
+    assert advisory.physical_configuration()["enabled"] is False
+    with pytest.raises(ValueError, match="lower"):
+        advisory.configure_physical(30, 32, True)
+    assert advisory.configure_physical(32, 30, True)["enabled"] is True
+    assert advisory.latest().state == "NOT_EVALUATED"
+    temperature(ingestion, manager.session_id, 0, 31, "LIVE_HARDWARE")
+    assert advisory.latest().state == "BELOW_THRESHOLD"
+    temperature(ingestion, manager.session_id, 1000, 32.1, "LIVE_HARDWARE")
+    warning = advisory.latest()
+    assert warning.state == "WARNING"
+    assert warning.configuration_provenance == "EXPERIMENTAL — UNCALIBRATED TEMPERATURE"
+    temperature(ingestion, manager.session_id, 2000, 31, "LIVE_HARDWARE")
+    assert advisory.latest().state == "WARNING"
+    clock[0] = 6
+    assert advisory.latest().state == "STALE"
+    clock[0] = 7
+    temperature(ingestion, manager.session_id, 3000, 29.9, "LIVE_HARDWARE")
+    assert advisory.latest().state == "BELOW_THRESHOLD"
+    original_latest = ingestion.latest
+    ingestion.latest = lambda session, kind: SimpleNamespace(temp_c=float("nan"), record_id="invalid-fixture")
+    assert advisory.latest().state == "NOT_EVALUATED"
+    ingestion.latest = original_latest
+    assert advisory.configure_physical(32, 30, False)["enabled"] is False
+    assert advisory.latest().state == "NOT_CONFIGURED"
 
 
 def test_simulator_uses_bounded_synthetic_grid_and_preserves_gaps():

@@ -1,0 +1,68 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,booktabs,array,url}
+\title{EdgeGraph-PM: A Provenance-Aware Prototype for Motor Condition Monitoring and Dependency Impact Visualization}
+\author{\IEEEauthorblockN{Anonymous Manuscript Draft}\IEEEauthorblockA{Author names, affiliation, and contact details to be supplied before submission}}
+\begin{document}
+\maketitle
+\begin{abstract}
+EdgeGraph-PM is a local academic prototype that combines motor vibration and temperature acquisition, signal processing, anomaly detection, persistent history, and directed dependency visualization. It accepts simulated and physical ESP32 sensor streams while preserving source provenance and uses separate Isolation Forest contracts for synthetic data and experimental physical vibration. Four user-confirmed physical sessions yielded 166 eligible steady-running windows for training and 77 windows from a held-out session for evaluation. The experimental model classified all 77 held-out normal windows as normal. This is evidence of behavior on one normal-only session, not of fault-detection accuracy. The system also distinguishes measured alert recovery from monitoring interruption and retains uncalibrated temperature as an independent advisory. The paper describes the implementation, measured prototype results, and limits that prevent an industrial reliability claim.
+\end{abstract}
+\begin{IEEEkeywords}
+predictive maintenance, condition monitoring, vibration, Isolation Forest, ESP32, dependency graph, provenance
+\end{IEEEkeywords}
+
+\section{Introduction}
+Condition monitoring can turn sensor streams into timely maintenance evidence, but an academic prototype must distinguish observed measurements from simulated demonstrations and model output from validated diagnosis. EdgeGraph-PM addresses this with a local, source-aware pipeline for one instrumented DC motor and four virtual downstream machines. Its contributions are: (i) a common ingestion and persistence path with explicit source and session identity; (ii) a separate, versioned nine-feature physical vibration model; (iii) quality and operating-state gates around physical inference; and (iv) graph-based potential impact and an alert lifecycle that separates recovery from interrupted acquisition. The graph represents possible dependencies, not measured failures in the virtual machines.
+
+\section{System Design}
+\subsection{Acquisition and provenance}
+The physical setup uses an ESP32 DevKit V1, ADXL345 accelerometer over I\textsuperscript{2}C (address \texttt{0x53}), and a nominal 10-k$\Omega$ NTC thermistor on GPIO34. Firmware version 0.2.0 transmits JSON over USB serial at 115200 baud, targeting 20-ms vibration, 1-s temperature, and 5-s status intervals. The backend identifies the device from \texttt{device\_info} before accepting sensor records; bounded framing and schema validation reject malformed or pre-identification records. Simulation and physical records carry distinct \texttt{SIMULATED} and \texttt{LIVE\_HARDWARE} provenance. Replay is planned but not implemented. SQLite stores sessions, readings, derived windows, annotations, and alerts. The React dashboard presents live traces, FFT, model status, graph state, saved history, and exports.
+
+\subsection{Signal and model contracts}
+Window quality validation checks sampling, completeness, and finite features before a vibration window is eligible. The physical model uses the ordered vector
+\begin{equation}
+\mathbf{x}=[r_x,r_y,r_z,p_x,p_y,p_z,f_x,f_y,f_z],
+\end{equation}
+where $r$ is dynamic root-mean-square acceleration, $p$ is peak-to-peak acceleration, and $f$ is dominant frequency for each axis. The FFT frequency interpretation uses the observed sample rate; at 50 Hz the Nyquist limit is 25 Hz. The original synthetic model retains its ten-feature contract. A source-aware loader prevents applying the synthetic model to physical readings or the nine-feature model to simulated data. Physical temperature is monitored separately because its NTC measurement has no reference calibration; it is neither a training feature nor a verified overheating limit.
+
+\subsection{State, alerts, and impact}
+Physical training extraction admits only valid windows wholly inside confirmed \texttt{STEADY\_RUNNING} intervals. Windows spanning a transition, and \texttt{MOTOR\_OFF}, \texttt{STARTUP}, \texttt{SHUTDOWN}, unknown, or invalid windows are excluded. Live physical inference is subject to separate hardware, session, state, model, and data-quality gates. A confirmed anomaly can propagate a \emph{potential} impact through a directed five-node graph by multiplying edge weights along a path. The demonstration graph connects M01 (physical motor) to M02 (pump, 0.8) and M03 (fan, 0.6), then M02 to M04 (conveyor, 0.7), M03 to M04 (0.5), and M04 to M05 (production unit, 0.9). Breadth-first and depth-first traversals support graph inspection. No downstream machine has a physical sensor, so propagated values are scenario indices rather than measured conditions.
+
+The independent physical thermal advisory is disabled by default. A configurable 32$^\circ$C warning and 30$^\circ$C clearance pair is a demonstration setting only, labelled \emph{EXPERIMENTAL---UNCALIBRATED TEMPERATURE}. Stale, missing, or invalid temperature cannot clear a warning. Likewise, an anomaly is \texttt{RESOLVED} only after the configured sequence of eligible normal predictions; disconnection, staleness, session termination, or unavailable inference produces \texttt{INTERRUPTED} without a recovery notice. Notifications, an unread bell, global banner, and alert history expose these states. Saved-session PDF and CSV exports preserve source and the distinction between missing historical data and zero events.
+
+\section{Experimental Method}
+Four user-confirmed \texttt{LIVE\_HARDWARE} sessions were annotated with operating states. The first three sessions were reserved as whole-session training data; the fourth was held out in full for evaluation. No overlapping windows were randomly split between sets. The physical Isolation Forest \cite{iforest} used \texttt{n\_estimators=150}, \texttt{contamination=0.03}, and \texttt{random\_state=42}. Its versioned \texttt{physical-vibration-1} schema and session provenance are saved with a separate Joblib artifact and JSON metadata. The user reported a 3--6 V unloaded motor held stable by hand, with sensors attached to its casing and a motor supply independent of ESP32 USB. Rated current, measured supply voltage, and repeatable fixed mounting were not verified. These observations support only an experimental prototype study.
+
+\section{Results}
+\begin{table}[t]
+\caption{Eligible physical vibration windows by whole session}
+\centering\footnotesize
+\begin{tabular}{@{}lll@{}}\toprule
+Role & Session suffix & Windows \\ \midrule
+Training & \texttt{7c6ded41} & 64 \\
+Training & \texttt{58443b8b} & 54 \\
+Training & \texttt{664a2ba5} & 48 \\
+Held-out evaluation & \texttt{fd0d03eb} & 77 \\ \midrule
+Total training / evaluation & & 166 / 77 \\ \bottomrule
+\end{tabular}
+\end{table}
+Eligible-window sampling was approximately 49.5--50.0 Hz. The original approved readiness targets of 300 training and 100 evaluation windows were missed by 134 and 23 windows, respectively; a separately labelled provisional experimental minimum was met. On the 77 held-out candidate-normal windows, the model predicted 77 \texttt{NORMAL} and zero \texttt{ANOMALY}. Decision-function scores were minimum 0.005606, maximum 0.130038, mean 0.075277, and median 0.067070. The absence of fault-labelled evaluation data prevents sensitivity, specificity, precision, recall, or fault-detection accuracy estimates.
+
+A separate five-minute stationary sensor check with the motor off recorded 630 vibration and 12 temperature readings in SQLite, with ten ready and two incomplete feature windows. Its observed vibration rate was 49.84 Hz and final FFT rate 49.5 Hz. These records verify short-duration sensor ingestion and processing, not powered-motor performance. A saved physical evaluation session also supported read-only generation of a four-page PDF and five CSV exports; it contained 20,916 vibration and 420 temperature readings, 379 feature windows, and no saved inference, anomaly, notification, or impact rows. The offline evaluation above must not be confused with saved live inference for that session.
+
+The latest recorded project verification after report/export integration was 87 passing backend and 47 passing frontend tests, plus TypeScript checking and a production build. These are software checks, not independent hardware or fault experiments.
+
+\section{Discussion and Limitations}
+The held-out session tests normal-only generalization for one user-reported setup. It does not test known faults, changes in load, mounting, motor type, or ambient conditions. Handheld placement and unverified electrical ratings limit repeatability. NTC temperature lacks reference calibration, so advisory thresholds are illustrative. Physical inference requires hardware verification and a valid live state; model availability alone does not imply applicability. Graph propagation communicates hypothetical downstream exposure, not an observed causal failure. The prototype is local, uses a single sensed motor, and has no implemented replay source. Future evaluation should use a securely mounted and electrically verified setup, reference-calibrated temperature, additional independent normal sessions, and safely collected fault or fault-surrogate conditions with a predefined assessment protocol.
+
+\section{Conclusion}
+EdgeGraph-PM demonstrates a source-aware path from physical motor sensing to validated vibration features, an isolated experimental model, persistent evidence, and potential dependency impact. Its 166-window training set and 77-window normal-only evaluation establish a reproducible prototype result, while the project deliberately withholds claims of calibrated thermal limits, validated fault detection, or industrial readiness.
+
+\begin{thebibliography}{9}
+\bibitem{iforest} F. T. Liu, K. M. Ting, and Z.-H. Zhou, ``Isolation Forest,'' in \emph{Proc. 8th IEEE Int. Conf. Data Mining}, 2008, pp. 413--422, doi: 10.1109/ICDM.2008.17.
+\bibitem{adxl} Analog Devices, ``ADXL345: 3-Axis, $\pm$2 g/$\pm$4 g/$\pm$8 g/$\pm$16 g Digital Accelerometer,'' datasheet. [Online]. Available: \url{https://www.analog.com/media/en/technical-documentation/data-sheets/adxl345.pdf}
+\bibitem{sklearn} Scikit-learn developers, ``IsolationForest,'' \emph{Scikit-learn User Guide}. [Online]. Available: \url{https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html}
+\bibitem{networkx} NetworkX developers, ``Traversal,'' \emph{NetworkX Documentation}. [Online]. Available: \url{https://networkx.org/documentation/stable/reference/algorithms/traversal.html}
+\bibitem{internal} EdgeGraph-PM project, ``Task log, physical test report, data contract, and source code,'' local project documentation, Dec. 2026.
+\end{thebibliography}
+\end{document}

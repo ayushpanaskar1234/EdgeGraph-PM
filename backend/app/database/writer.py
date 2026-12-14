@@ -13,10 +13,11 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+from app.database.engine import SCHEMA_VERSION
 from app.graph.config import GRAPH_VERSION
 from app.graph.impact import propagate
 from app.graph.engine import DependencyGraph
-from app.models.database import EventRow, FeatureRow, ImpactRow, InferenceRow, ReadingRow, SessionRow
+from app.models.database import EventRow, FeatureRow, ImpactRow, InferenceRow, NotificationRow, ReadingRow, SessionRow
 from app.schemas.machine_learning import AnomalyEvent, AnomalyResult
 from app.schemas.processing import FeatureWindow
 from app.schemas.sensor import SensorRecord
@@ -90,7 +91,7 @@ class PersistenceWriter:
                 "session_id": event.session_id, "source_machine_id": event.machine_id, "source": event.source.value,
                 "graph_version": GRAPH_VERSION, "evaluated_at": datetime.now(timezone.utc).isoformat(),
                 "impact_state": event.status, "payload": {"affected": entries,
-                    "reason": event.resolution_reason, "historical": event.status != "ACTIVE"}})
+                    "reason": event.resolution_reason, "historical": event.historical or event.status != "ACTIVE"}})
         return ok
 
     def _apply(self, session: Session, operation: WriteOperation) -> bool:
@@ -137,6 +138,11 @@ class PersistenceWriter:
         elif operation.kind == "impact":
             if session.get(ImpactRow, d["snapshot_id"]) is None:
                 session.add(ImpactRow(**d))
+        elif operation.kind == "notification":
+            if session.get(NotificationRow, d["event_id"]) is None:
+                session.add(NotificationRow(event_id=d["event_id"], session_id=d.get("session_id"),
+                    event_type=d["event_type"], severity=d["severity"], source=d.get("source"),
+                    status=d["status"], occurred_at=d["occurred_at"], payload=d))
         else:
             raise ValueError("Unsupported persistence operation")
         return False
@@ -211,7 +217,7 @@ class PersistenceWriter:
         with self._lock:
             pending = self.queue.qsize()
             return {"state": "UNAVAILABLE" if not available else "DEGRADED" if self.last_error or self.failed_operations or self.dropped_records else "AVAILABLE",
-                    "available": available, "initialized": available, "schema_version": 1 if available else None,
+                    "available": available, "initialized": available, "schema_version": SCHEMA_VERSION if available else None,
                     "writer_running": bool(self.thread and self.thread.is_alive()), "pending_operations": pending,
                     "persisted_sensor_records": self.persisted_sensor_records, "persisted_operations": self.persisted_operations,
                     "failed_operations": self.failed_operations, "dropped_records": self.dropped_records,

@@ -1,35 +1,88 @@
-# EdgeGraph-PM software demonstration
+# EdgeGraph-PM demonstration guide
 
-This is a local **synthetic** academic demonstration. M01 represents a future physical motor; its current readings are generated. M02–M05 are virtual dependency nodes. A model classification, temperature advisory, and graph impact are distinct results.
+## TASK-017 saved-session report demonstration
 
-1. From the repository root run `& .\scripts\setup.ps1`, then `& .\scripts\start.ps1`. Open `http://127.0.0.1:5173/`. If model files are absent, run `& .\scripts\train-model.ps1` before starting. The launcher checks readiness and reports the dashboard URL.
-2. On **Overview**, explain source, session, model, database, and graph states. The API health indicator establishes reachability only.
-3. Choose **Normal** and **Start Simulation**. One session ID appears. This proves the shared control can start one synthetic acquisition, not a physical motor measurement.
-4. Visit **Live Monitoring**. X/Y/Z vibration and temperature update independently with `SIMULATED` provenance. Inspect accepted/rejected counts and target versus observed source-time rate.
-5. After a complete two-second window, visit **Signal Analysis**. Show the measured-window sampling quality, FFT, Nyquist limit, and ten-feature preparation. Invalid or incomplete windows show a reason and no valid current spectrum.
-6. Visit **AI Diagnostics**. Show the actual Isolation Forest classification and signed decision-function score. A positive score is an inlier; a negative score is an outlier. It is not a failure probability or named fault diagnosis.
-7. Choose **Abnormal Vibration**. Wait for eligible feature windows and actual model inferences. Two consecutive anomalous predictions are required for a confirmed event; the scenario selection itself proves nothing about the model.
-8. Once an event is confirmed, open **Machine Network**. Show the M01 source and potential downstream indices. These are configured dependency weights, not measured physical damage or risk probabilities.
-9. Run **BFS** and **DFS** from M01. Their traversal order demonstrates different graph walks over the same directed example topology.
-10. Return to **Normal**. Three eligible normal predictions resolve a confirmed event. Active impact clears after resolution or becomes unavailable when acquisition stops.
-11. Choose **Elevated Temperature**. The synthetic temperature ramps slowly. At 40 °C the independent rule reports `WARNING`; it clears below 38 °C. This demonstration threshold is not a verified motor operating limit. The Isolation Forest result stays independent, and the rule alone does not activate graph propagation.
-12. Stop acquisition and open **Alerts & History**. Inspect the completed saved session, accepted readings, feature windows, model inferences, anomaly event, and graph snapshots. History inspection does not restart acquisition or set a current condition.
-13. Replay of a saved session is deferred. `REPLAYED` is a reserved source identifier, not an operational button.
-14. Stop services with `& .\scripts\stop.ps1`. Restart with `& .\scripts\start.ps1`. The saved SQLite history remains, while current acquisition and model condition begin unavailable.
+Start both local services, then open **Overview → Generate Condition Report**. In the dialog select a saved session, optionally choose its source and a date/time range, and download the PDF. The same report control is on **Alerts & History**. The other pages provide their matching CSV export: sensor readings on Live Monitoring, features on Signal Analysis, inference results on AI Diagnostics, dependency impacts on Machine Network, and alerts on Alerts & History. The download uses saved records and does not run the motor. Inspect source and session labels before presenting values. A header-only CSV means that category has no saved rows in the selected session; it is not a failed download. Existing physical session `fd0d03eb-2585-4945-8694-ee40d341aca7` has saved physical readings and features but no saved inference, alert notification or graph impact rows. Its offline historical model assessment elsewhere in the app must not be presented as a saved live inference in this report. Physical temperature remains uncalibrated, and impact indices are potential virtual dependencies rather than failure probabilities.
+
+## TASK-015 notification demonstration
+
+### Manual browser verification after TASK-015.1
+
+1. From the project root, run `& .\scripts\start.ps1`, then open `http://127.0.0.1:5173/` in your browser. Confirm the notification bell appears on Overview and the API shows Connected. Do not connect or power the motor.
+2. In **System Settings → Notification settings**, leave desktop alerts off initially. Click **Test notification** and confirm a clearly labelled TEST toast appears. Close it and verify the notification centre still lists it. Click **Test sound**, adjust the volume, then explicitly enable sound if wanted. If you choose to test desktop notices, click **Enable desktop notifications** and inspect the browser permission result; denial must leave in-app notices working.
+3. Start the **Normal** simulation. Select **Elevated Temperature** and wait until the configured synthetic warning threshold is actually crossed. Check for one amber toast, a bell count, a persistent banner on Overview and on another page, a timestamp/source/value/threshold, and a warning marker plus warning/clearance lines on the live temperature chart. Close or acknowledge the toast; confirm the banner remains while the warning is active. Change back to **Normal** and wait for a real reading below the clearance threshold. Confirm a green recovery notice and cleared banner.
+4. Select **Abnormal Vibration**. Wait for two consecutive eligible anomalous predictions, then check for one confirmed anomaly toast with model ID, signed decision score and affected virtual-machine count. Use **View Diagnostics** and **Machine Network**; confirm that graph nodes show potential impact indices, without claiming measured downstream failure. Return to **Normal** and wait for three eligible normal predictions; confirm the anomaly is resolved and graph impact clears.
+5. Open **Alerts & History**, filter notification history by Temperature, Vibration and Graph, then by severity, source and state. Check saved timestamps, source, threshold and duration where available. Reload the page: acknowledged/read UI state should remain in this browser, while old saved alerts must not replay as new sounds or pop-ups. If the WebSocket disconnects, the dashboard should continue receiving new events by polling and reconnect automatically when available.
+6. Stop Simulation and run `& .\scripts\stop.ps1`. These steps use synthetic data only. The physical thermal advisory remains uncalibrated, and no powered hardware demonstration is authorized by this guide.
+
+### Interruption versus measured recovery (TASK-015.2)
+
+While a simulated temperature warning is active, stopping the simulation or losing fresh temperature readings ends monitoring with `TEMPERATURE_INTERRUPTED`. The active warning banner changes to a **Monitoring interrupted** banner; the notification centre and Alerts & History show **INTERRUPTED**, and the chart marks the interruption. There is no green recovery notice. A fresh reading below clearance resolves a warning only while that warning is still being monitored.
+
+Similarly, an active vibration anomaly becomes `VIBRATION_ANOMALY_INTERRUPTED` if acquisition stops, data goes stale, or inference becomes unavailable. Its graph update says current potential impact is unavailable. Only three eligible normal predictions produce `VIBRATION_ANOMALY_RESOLVED`. The original event remains in history with status `ENDED` and its termination reason; older saved notification labels are retained as recorded.
+
+Start the backend and frontend, then run the **simulation** in Normal. In System Settings, choose whether to show pop-up notices, enable sound with the checkbox, adjust volume, and use **Test sound** or **Test notification**. Test notices are labelled TEST and are never saved as sensor events. Desktop notifications require a separate click on **Enable desktop notifications**, browser permission, and an open browser; denied permission leaves in-app notices available.
+
+Select Elevated Temperature and wait for the configured synthetic threshold. One amber warning toast and persistent banner should appear, with the measured value and threshold. Close or acknowledge the toast: the banner remains until a genuine clearance reading occurs. Return to Normal and wait for clearance; a green recovery notice appears. Select Abnormal Vibration and wait for two eligible anomalous model predictions; the confirmed alert includes the actual score and potential graph impacts. Open Machine Network to inspect virtual affected nodes and their example impact indices. Return to Normal; three eligible normal predictions resolve the anomaly. Alerts & History shows saved transition records and filters. The notification bell lists recent items and unread count. Browser read/acknowledgement affects display state only.
+
+The physical temperature advisory remains **EXPERIMENTAL — UNCALIBRATED TEMPERATURE**. Its 32 °C / 30 °C example is a demonstration configuration, not a verified motor overheating limit. Physical vibration model results come from handheld normal-only recordings; neither notifications nor graph impact establish fault-detection accuracy or downstream equipment failure. No powered motor operation is needed for this demonstration.
+
+EdgeGraph-PM is a local academic prototype. M01 is the sensor-monitored physical motor; M02–M05 are virtual dependency nodes. Sensor readings, model classifications, temperature advice and graph impact have different meanings. Never describe an impact index as a failure probability or a downstream machine fault.
+
+## Start and stop
+
+From the repository root in PowerShell:
+
+```powershell
+& .\scripts\setup.ps1
+& .\scripts\start.ps1
+```
+
+Open `http://127.0.0.1:5173/`. The launcher starts backend and frontend on localhost and records only its own process IDs. After the presentation:
+
+```powershell
+& .\scripts\stop.ps1
+```
+
+If the synthetic model is missing, the app still starts and reports `NOT_TRAINED`. For a later synthetic demonstration, run `& .\scripts\train-model.ps1` manually, then restart. This command trains a synthetic model; it does not train or replace the physical model. A fresh clone does not include ignored SQLite data or Joblib artifacts.
+
+Manual fallback uses two terminals: from `backend`, run `& .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`; from `frontend`, run `npm run dev`. Stop each with Ctrl+C. Do not use `stop.ps1` for manually started processes.
+
+## Presentation sequence
+
+1. **Project overview:** On Overview, point out the source, session, active model, database state and five-machine network. API health means the service responds; it does not validate sensors. Explain that only M01 is physically measured.
+2. **Physical sensor monitoring:** With the motor **off**, close Arduino Serial Monitor. In System Settings, select detected `COM3` at `115200` and click Connect hardware. Wait for periodic device identification; show firmware 0.2.0, ADXL345, NTC thermistor, separate vibration/temperature freshness and acceptance/rejection counts. If COM3 is unavailable or busy, skip this live step and use saved history. Do not operate the motor for this guide.
+3. **Vibration and temperature:** On Live Monitoring, show X/Y/Z vibration and independent temperature charts labelled `LIVE_HARDWARE`. Temperature is uncalibrated. The physical collection panel can record an observed `MOTOR_OFF` annotation; it cannot switch the motor. Disconnect in System Settings after viewing.
+4. **FFT and features:** On Signal Analysis, show the observed near-50 Hz physical sampling, two-second feature window, FFT spectrum, Nyquist limit, quality state and missing-data reasons. The source and quality labels must remain visible.
+5. **Historical physical model:** In AI Diagnostics, show `EXPERIMENTAL_PHYSICAL_VIBRATION`, its nine vibration features, and the saved evaluation session `fd0d03eb-2585-4945-8694-ee40d341aca7`. The current saved assessment is 77 NORMAL and 0 ANOMALY with median score about 0.06707. It is marked `HISTORICAL_OFFLINE`; it is not a current physical prediction or a fault-detection accuracy claim. Live experimental mode stays disabled because motor electrical and mounting checks are incomplete. If the saved database or physical model is absent, explain the unavailable state rather than substituting simulation.
+6. **Simulated anomaly detection:** On Overview choose Normal and Start Simulation. In Live Monitoring show `SIMULATED` charts; in Signal Analysis show READY features/FFT; in AI Diagnostics show the synthetic ten-feature model and signed decision score. Change to Abnormal Vibration and wait for **two consecutive eligible anomalous predictions** and a confirmed event. Scenario choice alone does not create an event.
+7. **Graph impact and resolution:** On Machine Network, show M01 as the anomaly source and M02–M05 as virtual potentially affected machines. Run BFS and DFS from M01; inspect the weighted example paths. Return to Normal. Three consecutive eligible normal predictions resolve the event and clear current graph impact.
+8. **Temperature and saved records:** Select Elevated Temperature. The independent synthetic advisory warns above the configured demonstration threshold; at the default 0.2 °C/s ramp this can take roughly a minute. Its warning does not cause graph impact. Stop Simulation. In Alerts & History, show the saved session, readings, feature windows, inferences, event and impact snapshots. Saved results remain historical after a restart.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| Backend does not start | Run `& .\scripts\setup.ps1`; inspect `.run/backend.err.log`; confirm port 8000 is free. |
-| Frontend does not start | Check Node/npm and `frontend/node_modules`; inspect `.run/frontend.err.log`; confirm port 5173 is free. |
-| Model says `NOT_TRAINED` or `LOAD_ERROR` | Regenerate trusted local synthetic artifacts with `& .\scripts\train-model.ps1`, then restart the backend. |
-| Database unavailable or degraded | Inspect System Settings and `.run/backend.err.log`; check path/permissions and free space. Live data may continue while saved history is incomplete. |
-| FFT has insufficient or invalid samples | Wait for a complete single-scenario window. Check sampling quality and source gaps; do not weaken validation. |
-| No anomaly event | Inspect actual model result and window eligibility. Two consecutive anomalous inferences are needed; synthetic scenarios do not guarantee an alert. |
-| Dashboard disconnected | Check backend health at `http://127.0.0.1:8000/api/health`, then use Retry connection in System Settings. |
+| Backend or dashboard unavailable | Check ports 8000/5173, `.run/backend.err.log` and `.run/frontend.err.log`; run `setup.ps1`. The launcher removes a verified stale state file without stopping unrelated processes. |
+| Model `NOT_TRAINED` or `LOAD_ERROR` | Check model files under `backend/data/models/`. Train only the synthetic demonstration model manually if needed; never load an untrusted Joblib file. |
+| COM3 busy, no identification, or rejected frames | Close Serial Monitor and other COM3 users. Confirm 115200 baud and wait for the next device-info message. Inspect protocol rejection counts; do not weaken validation. |
+| Physical charts or FFT unavailable | Check both sensor freshness states, source, sampling quality and complete window. Disconnect/reconnect only after the port is released. |
+| Historical physical assessment unavailable | Check that the four saved sessions and the separate physical model artifact are present. Live mode must remain disabled. |
+| No synthetic event | Check the actual signed predictions and window eligibility. Wait for two consecutive eligible anomalies; do not assume the scenario guarantees an alert. |
+| Database degraded or history missing | Inspect System Settings, the configured SQLite path, free space and backend error log. A fresh clone lacks the ignored local recordings. |
 
-For manual startup when the launcher cannot be used, run backend `& .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000` and frontend `npm run dev` in separate terminals. Stop each with Ctrl+C. Do not use the launcher stop script for manually started processes.
-## USB serial preparation (TASK-010A)
+The motor current rating, measured supply voltage, repeatable fixed mounting and temperature calibration remain unverified. Do not perform powered motor experiments or enable live physical inference for this presentation.
 
-System Settings can list detected COM ports and explicitly connect one while simulation is stopped. With no verified device attached, leave the source disconnected and use the synthetic demonstration. The prepared firmware and protocol are in [firmware README](../firmware/esp32_edgegraph_pm/README.md) and [serial protocol](SERIAL_PROTOCOL.md). The dashboard must show `LIVE_HARDWARE` provenance for actual serial records and no physical model classification. A fake transport is available only in automated tests. A COM port listing does not validate sensor wiring or identify an ESP32; physical demonstration awaits TASK-010B.
+## TASK-012 experimental live physical inference
+
+### Experimental physical temperature advisory
+
+In System Settings, enter a warning temperature and a lower clearance temperature, then explicitly enable the advisory for the connected physical session. **32 °C warning and 30 °C clearance are demonstration values only**, not verified motor overheating limits. The advisory starts disabled after every backend restart and does not use temperature calibration to claim a motor fault. Overview, Live Monitoring, and Alerts & History label it **EXPERIMENTAL — UNCALIBRATED TEMPERATURE**. Missing, invalid, and stale readings cannot create a current warning. This rule is independent of Isolation Forest classification and graph impact.
+
+The live `EXPERIMENTAL_PHYSICAL_VIBRATION` path uses the saved `physical-vibration-1` Isolation Forest and nine ordered vibration features. It starts **disabled** on every backend start and requires fresh, compatible 50 Hz vibration windows wholly inside a current `STEADY_RUNNING` interval. The synthetic ten-feature model is used only for `SIMULATED` data. Temperature continues to display independently and is not an input to this vibration-only model.
+
+Before any powered demonstration, identify the motor's rated voltage range and maximum current from a reliable source, measure the actual battery voltage under the intended load with an appropriate meter, and verify that the switch or driver current rating covers the motor maximum current. Fix the motor securely in a repeatable mount, attach the sensors securely to its insulated casing, inspect insulated wiring, and keep the motor supply independent of the ESP32 and laptop USB. The prior handheld recordings do not satisfy fixed mounting. **These checks have not been completed for the current project.** Do not enter guessed values or tick checks that have not been performed.
+
+After completing those checks independently: connect and identify the ESP32 in System Settings; enter the verified numbers, evidence, instrument and checkboxes under **Experimental physical inference**; save the checks for that session; annotate the actual observed motor state in the physical collection panel. The save action keeps mode disabled. Only after the real motor reaches stable operation and `STEADY_RUNNING` is annotated, press **Enable experimental live mode**. The backend also checks the identified firmware and sensor metadata, current session and boot ID, model compatibility, vibration freshness and window quality. A reconnect or backend restart requires the setup checks and enable action again. Disable mode when finished, then stop and disconnect the hardware as usual.
+
+Overview shows the applicable model and availability; AI Diagnostics shows current score, classification and event state. An unavailable result shows its blocker and must never be called NORMAL. Two eligible anomalous predictions confirm an event; three eligible normal predictions resolve it. A confirmed physical event shows **experimental potential dependency impacts** on virtual machines; it does not show measured downstream failures or failure probabilities. `HISTORICAL_OFFLINE` saved assessment stays separate from current `LIVE_HARDWARE` inference. The 166 training windows came from handheld normal operation, below the original 300-window target; the independent 77-window normal-only evaluation cannot establish fault detection accuracy. Physical temperature remains uncalibrated.

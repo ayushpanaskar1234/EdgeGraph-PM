@@ -10,7 +10,7 @@ from app.schemas.processing import (
     FFTLatest, FFTResult, FeatureHistory, FeatureLatest, FeatureWindow,
     ProcessingState, ProcessingStatus,
 )
-from app.schemas.sensor import Freshness
+from app.schemas.sensor import DataSource, Freshness
 from app.services.acquisition import AcquisitionManager
 from app.signal_processing.pipeline import process_window
 from app.schemas.machine_learning import EvaluationState
@@ -59,6 +59,8 @@ class ProcessingService:
                 raise
             except Exception as exc:
                 logger.exception("Signal processing failed")
+                if self.anomaly:
+                    self.anomaly.unavailable(EvaluationState.ERROR, f"Signal processing failed: {type(exc).__name__}")
                 with self._lock:
                     self._state = ProcessingState.ERROR
                     self._reason = f"{type(exc).__name__}: {exc}"
@@ -98,9 +100,17 @@ class ProcessingService:
             return
         vibration = manager.ingestion.history(session_id, "vibration", self.config.vibration_buffer_size)
         temperature = manager.ingestion.history(session_id, "temperature", self.config.temperature_buffer_size)
-        window, fft = await asyncio.to_thread(process_window, vibration, temperature, self.config)
+        target_rate = (manager.hardware.info.vibration_target_hz
+                       if manager.active_source == DataSource.LIVE_HARDWARE and manager.hardware.info else None)
+        if target_rate is None:
+            window, fft = await asyncio.to_thread(process_window, vibration, temperature, self.config)
+        else:
+            window, fft = await asyncio.to_thread(process_window, vibration, temperature, self.config,
+                                                  target_rate_hz=target_rate)
         if manager.session_id != session_id or not manager.running:
             return  # Obsolete in-flight result after stop or restart.
+        if window is None and self.anomaly:
+            self.anomaly.unavailable(EvaluationState.WAITING_FOR_DATA, "No vibration window")
         with self._lock:
             self._last_key = key
             self._attempted += 1

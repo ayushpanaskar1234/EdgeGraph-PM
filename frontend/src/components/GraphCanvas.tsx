@@ -2,14 +2,14 @@ import { useEffect, useRef } from 'react'
 import cytoscape from 'cytoscape'
 import type { GraphSnapshot, GraphTraversal } from '../types/api'
 
-interface Props { graph: GraphSnapshot; selected: string; onSelect: (id: string) => void; traversal: GraphTraversal | null }
+interface Props { graph: GraphSnapshot; selected: string; onSelect: (id: string) => void; traversal: GraphTraversal | null; resetViewKey?: number }
 
 const positions: Record<string, { x: number; y: number }> = {
   M01: { x: 75, y: 170 }, M02: { x: 265, y: 65 }, M03: { x: 265, y: 275 },
   M04: { x: 455, y: 170 }, M05: { x: 650, y: 170 },
 }
 
-export default function GraphCanvas({ graph, selected, onSelect, traversal }: Props) {
+export default function GraphCanvas({ graph, selected, onSelect, traversal, resetViewKey = 0 }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<cytoscape.Core | null>(null)
   const selectRef = useRef(onSelect)
@@ -38,8 +38,12 @@ export default function GraphCanvas({ graph, selected, onSelect, traversal }: Pr
     })
     cy.on('tap', 'node', event => selectRef.current(event.target.id()))
     instance.current = cy
-    return () => { cy.destroy(); instance.current = null }
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => cy.resize()) : null
+    if (container.current) observer?.observe(container.current)
+    return () => { observer?.disconnect(); cy.destroy(); instance.current = null }
   }, [graph.graph_id, graph.graph_version])
+
+  useEffect(() => { if (resetViewKey > 0) instance.current?.fit(undefined, 35) }, [resetViewKey])
 
   useEffect(() => {
     const cy = instance.current

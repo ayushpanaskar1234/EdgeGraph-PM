@@ -1,0 +1,40 @@
+import { useState } from 'react'
+import type { LiveNotification } from '../../types/api'
+import type { PagePath } from '../layout/AppShell'
+import { useNotifications } from './NotificationProvider'
+
+const value = (event: LiveNotification) => event.event_type === 'TEMPERATURE_WARNING'
+  ? `${event.measured_values.temperature_c ?? '—'} °C · warning ${event.threshold_c ?? '—'} °C · above by ${typeof event.measured_values.temperature_c === 'number' && event.threshold_c != null ? (event.measured_values.temperature_c - event.threshold_c).toFixed(2) : '—'} °C`
+  : event.event_type.startsWith('VIBRATION_') ? `${event.measured_values.model_id ?? 'Model'} · score ${event.measured_values.decision_score ?? '—'}` : ''
+const destination = (event: LiveNotification): PagePath => event.event_type.startsWith('VIBRATION_') ? '/diagnostics' : event.event_type === 'GRAPH_IMPACT_UPDATED' ? '/network' : '/monitoring'
+const title = (event: LiveNotification) => event.event_type.replaceAll('_', ' ')
+
+export function NotificationBell({ navigate }: { navigate: (page: PagePath) => void }) {
+  const { events, active, unread, isRead, markRead, markAllRead, acknowledge } = useNotifications()
+  const [open, setOpen] = useState(false)
+  const [filter, setFilter] = useState('ALL')
+  const filtered = events.filter(event => filter === 'ALL' || filter === 'ACTIVE' && active.some(item => item.event_id === event.event_id) || filter === 'UNREAD' && !event.historical && !isRead(event.event_id) || filter === 'RESOLVED' && event.status === 'RESOLVED' || filter === 'INTERRUPTED' && event.status === 'INTERRUPTED')
+  return <div className="relative"><button type="button" aria-label="Notifications" aria-expanded={open} onClick={() => setOpen(!open)} className="rounded border border-slate-500 px-3 py-1 text-sm">🔔 {unread > 0 && <span className="rounded bg-amber-500 px-1 text-slate-950">{unread}</span>}</button>
+    {open && <div className="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded border border-slate-600 bg-slate-900 p-3 shadow-xl" aria-label="Notification centre"><div className="flex items-center justify-between"><strong>Notifications</strong><button type="button" onClick={markAllRead} className="text-xs text-sky-300">Mark all read</button></div><div className="mt-2 flex flex-wrap gap-1">{['ALL', 'ACTIVE', 'UNREAD', 'RESOLVED', 'INTERRUPTED'].map(item => <button key={item} type="button" onClick={() => setFilter(item)} aria-pressed={filter === item} className="rounded border border-slate-600 px-1 text-xs">{item}</button>)}</div>
+      <div className="mt-2 max-h-80 overflow-y-auto">{filtered.slice(-30).reverse().map(event => <article key={event.event_id} className="border-t border-slate-700 py-2 text-xs"><strong>{title(event)}</strong> · {event.machine_id} · {event.status}<p>{event.message}</p><p className="text-slate-400">{new Date(event.occurred_at).toLocaleString()} · {event.source ?? 'TEST'} {event.historical ? '· historical' : ''}</p><button type="button" className="mr-2 text-sky-300" onClick={() => markRead(event.event_id)}>Read</button><button type="button" className="mr-2 text-sky-300" onClick={() => acknowledge(event.event_id)}>Acknowledge</button><button type="button" className="text-sky-300" onClick={() => { navigate(destination(event)); setOpen(false) }}>Details</button></article>)}{filtered.length === 0 && <p className="text-xs text-slate-400">No notifications.</p>}</div><button type="button" className="mt-2 text-xs text-sky-300" onClick={() => { navigate('/history'); setOpen(false) }}>View complete alert history</button></div>}
+  </div>
+}
+
+export function NotificationBanner({ navigate }: { navigate: (page: PagePath) => void }) {
+  const { active, interrupted, acknowledge } = useNotifications()
+  if (!active.length && !interrupted.length) return null
+  const display = (event: LiveNotification) => <div key={event.event_id} className={`flex flex-wrap items-center gap-2 rounded border px-3 py-2 text-sm ${event.status === 'INTERRUPTED' ? 'border-slate-500 bg-slate-800/80' : event.event_type === 'VIBRATION_ANOMALY_CONFIRMED' ? 'border-rose-500 bg-rose-950/60' : 'border-amber-500 bg-amber-950/60'}`}><strong>{title(event)} · {event.machine_id}</strong><span>{event.status === 'ACTIVE' ? value(event) : event.message}</span><span>{event.status}</span><button type="button" className="text-sky-300 underline" onClick={() => navigate(destination(event))}>View details</button><button type="button" className="text-sky-300 underline" onClick={() => acknowledge(event.event_id)}>Acknowledge</button></div>
+  return <div className="space-y-1 px-4 pt-2">{active.length > 0 && <div aria-label="Active alerts">{active.map(display)}</div>}{interrupted.length > 0 && <div aria-label="Monitoring interrupted">{interrupted.map(display)}</div>}</div>
+}
+
+export function NotificationToasts({ navigate }: { navigate: (page: PagePath) => void }) {
+  const { toasts, acknowledge, dismiss, update } = useNotifications()
+  return <div className="fixed right-4 top-20 z-50 flex max-w-sm flex-col gap-2" aria-label="New notifications">{toasts.map(event => <article key={event.event_id} className={`motion-safe:animate-pulse rounded border bg-slate-900 p-4 shadow-xl ${event.severity === 'RECOVERY' ? 'border-emerald-500' : event.severity === 'CRITICAL' ? 'border-rose-500' : 'border-amber-500'}`}><strong>{title(event)} · {event.machine_id}</strong><p className="mt-1 text-sm">{event.message}</p><p className="text-xs">{value(event)}</p><p className="text-xs text-slate-400">{new Date(event.occurred_at).toLocaleString()} · {event.source ?? 'TEST'} · {event.provenance ?? 'Unspecified provenance'}</p>{event.event_type === 'VIBRATION_ANOMALY_CONFIRMED' && <p className="text-xs text-amber-200">Potentially affected: {Array.isArray(event.measured_values.affected) ? event.measured_values.affected.length : 0} virtual machines</p>}<div className="mt-2 flex gap-3 text-xs text-sky-300"><button type="button" onClick={() => { navigate(destination(event)); dismiss(event.event_id) }}>View details</button><button type="button" onClick={() => acknowledge(event.event_id)}>Acknowledge</button><button type="button" onClick={() => update({ sound: false })}>Mute</button><button type="button" onClick={() => dismiss(event.event_id)}>Close</button></div></article>)}</div>
+}
+
+export function NotificationSettings() {
+  const { preferences, update, permission, requestDesktop, addTest, testSound } = useNotifications()
+  return <section className="panel" aria-label="Notification settings"><h2>Notification settings</h2><div className="mt-3 grid gap-2 text-sm">{([
+    ['popups', 'In-app pop-up notifications'], ['sound', 'Sound alerts'], ['recovery', 'Recovery notifications'], ['connections', 'Sensor connection notifications'],
+  ] as const).map(([key, label]) => <label key={key} className="flex gap-2"><input type="checkbox" checked={preferences[key]} onChange={event => { update({ [key]: event.target.checked }); if (key === 'sound' && event.target.checked) testSound() }} />{label}</label>)}<label>Sound volume <input type="range" min="0" max="0.5" step="0.05" value={preferences.volume} onChange={event => update({ volume: Number(event.target.value) })} /></label><p>Desktop permission: {permission}</p><button type="button" className="w-fit border border-slate-500 px-2 py-1" onClick={() => void requestDesktop()}>Enable desktop notifications</button><label className="flex gap-2"><input type="checkbox" checked={preferences.desktop} disabled={permission !== 'granted'} onChange={event => update({ desktop: event.target.checked })} />Desktop notifications for new warnings</label><div className="flex gap-2"><button type="button" onClick={addTest} className="border border-slate-500 px-2 py-1">Test notification</button><button type="button" onClick={testSound} className="border border-slate-500 px-2 py-1">Test sound</button></div><p className="text-xs text-slate-400">Desktop alerts require this browser to remain open. Test notifications are local only.</p></div></section>
+}

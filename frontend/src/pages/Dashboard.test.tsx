@@ -2,15 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Dashboard from './Dashboard'
-import { changeScenario, getAlerts, getAnomalyHistory, getDatabaseStatus, getGraph, getHealth, getLatest, getLatestAnomaly, getLatestFFT, getLatestFeatures, getModelMetadata, getModelStatus, getProcessingStatus, getSimulationStatus, getSystemStatus, getTemperatureHistory, getVibrationHistory, startSimulation, stopSimulation } from '../services/api'
+import { changeScenario, getAlerts, getAnomalyHistory, getDatabaseStatus, getGraph, getHealth, getLatest, getLatestAnomaly, getLatestFFT, getLatestFeatures, getModelMetadata, getModelStatus, getModelSelection, getProcessingStatus, getSimulationStatus, getSystemStatus, getTemperatureHistory, getVibrationHistory, startSimulation, stopSimulation } from '../services/api'
 import type { LatestResponse, SystemStatus } from '../types/api'
 
 vi.mock('../services/api', () => ({
   API_BASE_URL: 'http://127.0.0.1:8000',
   getHealth: vi.fn(), getSystemStatus: vi.fn(), getLatest: vi.fn(), getSimulationStatus: vi.fn(),
   getProcessingStatus: vi.fn(), getLatestFeatures: vi.fn(), getLatestFFT: vi.fn(), getVibrationHistory: vi.fn(), getTemperatureHistory: vi.fn(),
-  getModelStatus: vi.fn(), getModelMetadata: vi.fn(), getLatestAnomaly: vi.fn(), getAnomalyHistory: vi.fn(), getAlerts: vi.fn(), getGraph: vi.fn(), getGraphTraversal: vi.fn(), getDatabaseStatus: vi.fn(),
+  getModelStatus: vi.fn(), getModelSelection: vi.fn(), getModelMetadata: vi.fn(), getLatestAnomaly: vi.fn(), getAnomalyHistory: vi.fn(), getAlerts: vi.fn(), getGraph: vi.fn(), getGraphTraversal: vi.fn(), getDatabaseStatus: vi.fn(),
   startSimulation: vi.fn(), stopSimulation: vi.fn(), changeScenario: vi.fn(),
+  getPhysicalTemperatureConfig: vi.fn().mockResolvedValue({ enabled: false, warning_threshold_c: null, clear_threshold_c: null, provenance: 'EXPERIMENTAL — UNCALIBRATED TEMPERATURE' }),
+  setPhysicalTemperatureConfig: vi.fn(),
+  getLiveNotifications: vi.fn().mockResolvedValue({ events: [] }),
 }))
 vi.mock('../components/MachineGraphPanel', () => ({ default: () => <section>Machine Dependency Network</section> }))
 vi.mock('../components/PersistencePanel', () => ({ default: () => <section>SQLite persistence</section> }))
@@ -38,6 +41,7 @@ beforeEach(() => {
   vi.mocked(getVibrationHistory).mockResolvedValue({ machine_id: 'M01', session_id: null, source: null, record_type: 'vibration', limit: 200, records: [] })
   vi.mocked(getTemperatureHistory).mockResolvedValue({ machine_id: 'M01', session_id: null, source: null, record_type: 'temperature', limit: 60, records: [] })
   vi.mocked(getModelStatus).mockResolvedValue({ state: 'NOT_TRAINED', available: false, reason: 'Run training', model_id: null, model_version: null, algorithm: null, trained_at: null, training_provenance: null, applicability: null, feature_count: null, feature_schema_version: null, training_window_count: null })
+  vi.mocked(getModelSelection).mockResolvedValue({ source: null, active_model: null, synthetic_model: { state: 'NOT_TRAINED', available: false, reason: 'Run training', model_id: null, model_version: null, algorithm: null, trained_at: null, training_provenance: null, applicability: null, feature_count: null, feature_schema_version: null, training_window_count: null }, experimental_physical_model: { state: 'NOT_TRAINED', available: false, reason: 'Missing', model_id: null, model_version: null, applicability: 'LIVE_HARDWARE', feature_count: 9, feature_names: [], training_windows: null, evaluation_windows: null, live_inference_enabled: false, live_inference_reason: 'Hardware unverified' }, operating_state: 'UNKNOWN', current_inference_eligible: false, reason: 'No active source' })
   vi.mocked(getModelMetadata).mockResolvedValue({ state: 'NOT_TRAINED', reason: 'Run training', metadata: null })
   vi.mocked(getLatestAnomaly).mockResolvedValue({ state: 'NOT_EVALUATED', machine_condition: 'NOT_EVALUATED', historical: false, result: null, reason: 'Acquisition stopped' })
   vi.mocked(getAnomalyHistory).mockResolvedValue({ machine_id: 'M01', session_id: null, limit: 100, results: [] })
@@ -69,6 +73,17 @@ describe('simulation dashboard', () => {
     expect(stopSimulation).not.toHaveBeenCalled()
   })
 
+  it('collapses and restores the sidebar without losing navigation', async () => {
+    render(<Dashboard />)
+    await screen.findByRole('button', { name: 'Collapse sidebar' })
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(document.querySelector('.app-frame')?.classList.contains('sidebar-collapsed')).toBe(true)
+    fireEvent.click(screen.getByRole('link', { name: 'Live Monitoring' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Live Monitoring' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    expect(document.querySelector('.app-frame')?.classList.contains('sidebar-collapsed')).toBe(false)
+  })
+
   it('does not display a previous session reading as current', async () => {
     vi.mocked(getSystemStatus).mockResolvedValue({ ...status, acquisition_status: 'RUNNING', simulation_status: 'RUNNING', session_id: 'new', active_data_source: 'SIMULATED' })
     vi.mocked(getLatest).mockResolvedValue({ ...empty, session_id: 'old', source: 'SIMULATED', vibration_freshness: 'FRESH', vibration: {
@@ -87,7 +102,7 @@ describe('simulation dashboard', () => {
     fireEvent.click(screen.getByRole('link', { name: 'System Settings' }))
     expect(await screen.findByText('LIVE_HARDWARE')).toBeTruthy()
     expect(screen.getAllByText('Not implemented').length).toBeGreaterThan(0)
-    expect(screen.getByText('Serial software prepared; physical verification pending')).toBeTruthy()
+    expect(screen.getByText('NTC serial ingestion verified; temperature calibration pending')).toBeTruthy()
     expect(screen.getByText('http://127.0.0.1:8000')).toBeTruthy()
   })
 
