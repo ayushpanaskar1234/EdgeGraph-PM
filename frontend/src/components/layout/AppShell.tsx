@@ -16,6 +16,8 @@ export type PagePath = (typeof pages)[number]['path']
 export function pageForPath(path: string): PagePath { return pages.find(page => page.path === path)?.path ?? '/' }
 
 interface Props {
+  authUser?: { full_name: string; email: string; role: string }
+  onLogout?: () => void
   page: PagePath
   navigate: (path: PagePath) => void
   connection: 'checking' | 'connected' | 'disconnected'
@@ -27,7 +29,7 @@ interface Props {
   children: ReactNode
 }
 
-export default function AppShell({ page, navigate, connection, system, model, database, version, controls, children }: Props) {
+export default function AppShell({ page, navigate, connection, system, model, database, version, controls, children, authUser, onLogout }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('edgegraph.sidebar.collapsed') === 'true')
   const toggleSidebar = () => setSidebarCollapsed(value => { localStorage.setItem('edgegraph.sidebar.collapsed', String(!value)); return !value })
@@ -46,7 +48,7 @@ export default function AppShell({ page, navigate, connection, system, model, da
     </aside>
     <div className="app-content">
       <header className="topbar"><div className="topbar-title"><button className="mobile-menu-button" type="button" aria-expanded={menuOpen} aria-controls="mobile-nav" aria-label="Toggle navigation" onClick={() => setMenuOpen(open => !open)}>☰</button><div><p className="eyebrow">M01 / MACHINE INTELLIGENCE</p><h1>{title}</h1></div></div>
-      <div className="topbar-status" role="status" aria-live="polite"><NotificationBell navigate={navigate} /><span className={`status-pill ${connection === 'connected' ? 'pill-good' : 'pill-neutral'}`}>API {status}</span><span className="status-pill">{system?.active_data_source === 'SIMULATED' ? 'SIMULATED DATA' : system?.active_data_source === 'LIVE_HARDWARE' ? 'LIVE HARDWARE DATA' : 'No active source'}</span><span className="status-pill">Acquisition {system?.acquisition_status ?? 'Unavailable'}</span><span className="status-pill status-secondary">Model {model?.state ?? 'Unavailable'}</span>{system?.active_data_source === 'LIVE_HARDWARE' && <span className="status-pill status-secondary">Physical model uncalibrated</span>}<span className="status-pill status-secondary">DB {database?.state ?? 'Unavailable'}</span></div>
+      <div className="topbar-status" role="status" aria-live="polite">{authUser && <span className="status-pill" title={authUser.email}>{authUser.full_name} · {authUser.role}</span>}{onLogout && <button type="button" onClick={onLogout} className="btn-secondary">Logout</button>}<NotificationBell navigate={navigate} /><span className={`status-pill ${connection === 'connected' ? 'pill-good' : 'pill-neutral'}`}>API {status}</span><span className="status-pill">{system?.active_data_source === 'SIMULATED' ? 'SIMULATED DATA' : system?.active_data_source === 'LIVE_HARDWARE' ? 'LIVE HARDWARE DATA' : 'No active source'}</span><span className="status-pill">Acquisition {system?.acquisition_status ?? 'Unavailable'}</span><span className="status-pill status-secondary">Model {model?.state ?? 'Unavailable'}</span>{system?.active_data_source === 'LIVE_HARDWARE' && <span className="status-pill status-secondary">Physical model uncalibrated</span>}<span className="status-pill status-secondary">DB {database?.state ?? 'Unavailable'}</span></div>
       </header>
       {menuOpen && <nav id="mobile-nav" className="mobile-nav" aria-label="Mobile navigation">{links}</nav>}
       <NotificationBanner navigate={navigate} />

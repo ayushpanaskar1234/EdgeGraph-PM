@@ -42,6 +42,7 @@ backend/data/task011-*
 backend/data/reports/
 *.joblib
 *.pkl
+*.recovery
 
 # OS and editor
 .DS_Store

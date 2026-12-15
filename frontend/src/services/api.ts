@@ -1,6 +1,7 @@
 import type { AlertsResponse, AnomalyHistory, AnomalyLatest, DatabaseStatus, FFTLatest, FeatureLatest, GraphMachineDetail, GraphSnapshot, GraphTraversal, HardwareStatus, HealthResponse, LatestResponse, LiveNotification, ModelMetadataResponse, ModelStatus, ModelSelection, HistoricalPhysicalAssessment, ProcessingStatus, Scenario, SensorHistory, SerialPortList, SessionDetail, SessionPage, SimulationStatus, StoredAlertPage, StoredFeaturePage, StoredImpactHistory, StoredInferencePage, StoredReadingPage, SystemStatus, TemperatureRecord, VibrationRecord, DataSource } from '../types/api'
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+export const csrfToken = () => typeof document === 'undefined' ? '' : document.cookie.split('; ').find(item => item.startsWith('edgegraph_csrf='))?.split('=')[1] ?? ''
 
 export async function getHealth(): Promise<HealthResponse> {
   const response = await fetch(`${API_BASE_URL}/api/health`, { cache: 'no-store' })
@@ -21,10 +22,12 @@ export async function getHealth(): Promise<HealthResponse> {
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     cache: 'no-store',
+    credentials: 'include',
     ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,
+    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.method && init.method !== 'GET' ? { 'X-CSRF-Token': csrfToken() } : {}), ...init?.headers },
   })
   if (!response.ok) {
+    if (response.status === 401) window.dispatchEvent(new Event('edgegraph:session-expired'))
     let detail = `Backend returned HTTP ${response.status}.`
     try {
       const body = await response.json() as { detail?: string | { loc?: (string | number)[]; msg?: string }[] }

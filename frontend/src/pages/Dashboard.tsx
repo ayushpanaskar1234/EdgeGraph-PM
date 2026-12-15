@@ -4,6 +4,7 @@ import type { AnomalyHistory, ModelMetadataResponse, Scenario, SimulationStatus 
 import AppShell, { pageForPath, type PagePath } from '../components/layout/AppShell'
 import { NotificationProvider } from '../components/notifications/NotificationProvider'
 import ReportDownload from '../components/ReportDownload'
+import UserManagement from '../components/UserManagement'
 import { LiveMonitoringPage, OverviewPage, SettingsPage, SignalAnalysisPage, TemperatureAdvisoryPanel, type WorkspaceData } from './WorkspacePages'
 
 const AIMonitoringPanel = lazy(() => import('../components/AIMonitoringPanel'))
@@ -20,7 +21,7 @@ const scenarios: { value: Scenario; label: string }[] = [
   { value: 'ELEVATED_TEMPERATURE', label: 'Elevated Temperature' },
 ]
 
-export default function Dashboard() {
+export default function Dashboard({ authUser, onLogout }: { authUser?: { full_name: string; email: string; role: string }; onLogout?: () => void }) {
   const [page, setPage] = useState<PagePath>(() => pageForPath(window.location.pathname))
   const [connection, setConnection] = useState<Connection>('checking')
   const [data, setData] = useState<Snapshot>(blank)
@@ -72,7 +73,7 @@ export default function Dashboard() {
       if (page === '/' || page === '/network') extra.graph = await getGraph()
       if (page === '/') extra.alerts = await getAlerts()
       if (page === '/settings') {
-        const [simulation, hardware] = await Promise.all([getSimulationStatus(), getHardwareStatus()])
+        const [simulation, hardware] = await Promise.all([getSimulationStatus(), authUser?.role === 'ADMIN' || !authUser ? getHardwareStatus() : Promise.resolve(null)])
         extra.simulation = simulation
         extra.hardware = hardware
       }
@@ -122,9 +123,9 @@ export default function Dashboard() {
   const simulationRunning = view.system?.simulation_status === 'RUNNING'
   const hardwareRunning = view.system?.active_data_source === 'LIVE_HARDWARE'
   const controls = <section className="control-bar" aria-label="Simulation controls"><span className="control-label">SIMULATION CONTROLS</span>
-    <label className="text-xs text-slate-300">Scenario <select aria-label="Scenario" value={scenarioChoice} disabled={!online || pending || hardwareRunning} onChange={event => void act(() => changeScenario(event.target.value as Scenario))}>{scenarios.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <button disabled={!online || pending || running} onClick={() => void act(() => startSimulation(scenarioChoice))} className="btn-primary">Start Simulation</button>
-    <button disabled={!online || pending || !simulationRunning} onClick={() => void act(stopSimulation)} className="btn-secondary">Stop Simulation</button>
+    <label className="text-xs text-slate-300">Scenario <select aria-label="Scenario" value={scenarioChoice} disabled={!online || pending || hardwareRunning || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onChange={event => void act(() => changeScenario(event.target.value as Scenario))}>{scenarios.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+    <button disabled={!online || pending || running || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onClick={() => void act(() => startSimulation(scenarioChoice))} className="btn-primary">Start Simulation</button>
+    <button disabled={!online || pending || !simulationRunning || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onClick={() => void act(stopSimulation)} className="btn-secondary">Stop Simulation</button>
     <span className="control-meta">{view.system?.active_data_source ?? 'NO ACTIVE SOURCE'} · {running ? 'RUNNING' : online ? 'STOPPED' : 'UNAVAILABLE'} · Session {view.system?.session_id?.slice(0, 8) ?? 'none'} · Accepted {view.system?.accepted_count ?? '—'} · Rejected {view.system?.rejected_count ?? '—'}</span>
   </section>
 
@@ -133,13 +134,13 @@ export default function Dashboard() {
   else if (page === '/monitoring') content = <LiveMonitoringPage data={view} />
   else if (page === '/signal-analysis') content = <SignalAnalysisPage data={view} />
   else if (page === '/diagnostics') content = view.model && view.metadata && view.anomaly && view.anomalyHistory && view.alerts
-    ? <div className="space-y-5"><PhysicalInferencePanel selection={view.modelSelection} hardware={view.hardware} anomaly={view.anomaly} onChanged={refresh} /><TemperatureAdvisoryPanel advisory={view.system?.temperature_advisory} /><AIMonitoringPanel model={view.model} metadata={view.metadata} anomaly={view.anomaly} history={view.anomalyHistory} alerts={view.alerts} /></div>
+    ? <div className="space-y-5"><PhysicalInferencePanel selection={view.modelSelection} hardware={view.hardware} anomaly={view.anomaly} onChanged={refresh} role={authUser?.role} /><TemperatureAdvisoryPanel advisory={view.system?.temperature_advisory} /><AIMonitoringPanel model={view.model} metadata={view.metadata} anomaly={view.anomaly} history={view.anomalyHistory} alerts={view.alerts} /></div>
     : <section className="panel"><h2>AI diagnostics</h2><p className="mt-3 text-sm text-slate-400">{online ? 'Loading model assessment…' : 'Model assessment unavailable while the API is disconnected.'}</p></section>
   else if (page === '/network') content = view.graph ? <MachineGraphPanel graph={view.graph} /> : <section className="panel"><h2>Machine Dependency Network</h2><p className="mt-3 text-sm text-slate-400">{online ? 'Loading graph…' : 'Graph unavailable while the API is disconnected.'}</p></section>
   else if (page === '/history') content = online ? <PersistencePanel database={view.database} advisory={view.system?.temperature_advisory} /> : <section className="panel"><h2>SQLite persistence and history</h2><p className="mt-3 text-sm text-slate-400">History unavailable while the API is disconnected.</p></section>
-  else content = <SettingsPage data={view} connection={connection} retry={() => void refresh()} onChanged={refresh} />
+  else content = <div className="space-y-5"><SettingsPage data={view} connection={connection} retry={() => void refresh()} onChanged={refresh} role={authUser?.role} />{authUser?.role === 'ADMIN' && <UserManagement />}</div>
 
-  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls}>
+  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls} authUser={authUser} onLogout={onLogout}>
     {online && page !== '/settings' && <div className="mb-4 flex flex-wrap gap-2" aria-label="Reports and exports">
       {page === '/' && <ReportDownload report sessionId={view.system?.session_id} />}
       {page === '/monitoring' && <ReportDownload kind="readings" sessionId={view.system?.session_id} />}

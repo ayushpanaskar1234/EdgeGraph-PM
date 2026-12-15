@@ -1,0 +1,52 @@
+# Authentication setup
+
+AUTH-002 has two sign-in methods: verified email OTP creates a read-only VIEWER session; an administrator uses a username and password. Public viewer registration is disabled by default. No admin password is supplied by this repository.
+
+## Local configuration (Windows PowerShell)
+
+From the `backend` directory, create an ignored `.env` and generate a strong server secret:
+
+```powershell
+Copy-Item .env.example .env
+$bytes = [byte[]]::new(48)
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+[Convert]::ToBase64String($bytes)
+```
+
+Paste the output into `AUTH_SECRET` in `backend/.env`. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_SECURITY_MODE` for your email provider. Use `STARTTLS` or implicit `TLS` with the matching provider port. Do not paste secrets into chat or commit `.env`.
+
+To allow automatic email-verified viewer registration, set `PUBLIC_VIEWER_REGISTRATION=true` in `.env`. With `false`, only viewers explicitly created by an administrator may request codes. **When true, anyone who controls an email address can read permitted monitoring history and exports.** Review the data before enabling it, especially before public deployment.
+
+## Create or migrate an administrator
+
+Run from `backend` after setting `AUTH_SECRET`:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\create_admin.py
+```
+
+Enter full name, username, optional email, and a hidden password twice. The password must be at least 15 characters. Save the printed single-use recovery code offline. If an AUTH-001 OTP administrator already exists, its OTP admin sessions are revoked during migration. Set its credentials locally:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\create_admin.py --migrate-admin
+```
+
+Enter its existing email, a new username and a hidden password. Legacy ENGINEER and OPERATOR accounts become read-only VIEWER accounts without deleting their records. An administrator email never grants admin access through OTP.
+
+To reset an administrator password locally using the offline recovery code:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\create_admin.py --reset-password
+```
+
+To create a replacement administrator after loss of access, use `--recover` and the same recovery code. Both operations rotate the recovery code after success. The `.recovery` digest file is Git-ignored; protect it and the SQLite database with local filesystem permissions.
+
+## Manual verification
+
+1. Start the API and frontend, open `http://127.0.0.1:5173`, and verify no monitoring data appears before sign-in.
+2. Select **ADMIN LOGIN**, enter the local username/password, and verify acquisition controls and user management appear.
+3. Sign out. Select **USER LOGIN**, request an OTP for a viewer email, check the actual mailbox, enter the code, and verify the READ-ONLY dashboard appears.
+4. Confirm a viewer can open charts, graph, history, PDF and CSV exports, but cannot call simulation, hardware, threshold or account-modification APIs.
+5. Deactivate the viewer as admin, then verify its session and notification WebSocket stop working. Test logout and browser refresh.
+
+Automated tests mock SMTP. No real email delivery is claimed. For production, use HTTPS, `EDGEGRAPH_ENVIRONMENT=production`, `AUTH_COOKIE_SECURE=true`, and an exact `EDGEGRAPH_ALLOWED_FRONTEND_ORIGINS` value.

@@ -130,7 +130,7 @@ def test_notification_table_migrates_existing_v2_without_removing_other_tables(t
     upgraded, factory = create_database(config, graph)
     assert "notification_events" in inspect(upgraded).get_table_names()
     with factory() as db:
-        assert db.get(SchemaVersion, 3) is not None
+        assert db.get(SchemaVersion, 5) is not None
     upgraded.dispose()
 
 

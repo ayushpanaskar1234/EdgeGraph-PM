@@ -1,7 +1,11 @@
 from contextlib import asynccontextmanager
 import asyncio
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
+from app.api.auth import router as auth_router
+from app.services.auth import COOKIE, CSRF_COOKIE, ROLE_PERMISSIONS, audit, current_user, permission
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.health import router as health_router
@@ -32,6 +36,10 @@ from app.schemas.machine_learning import EvaluationState
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    if settings.auth_enabled and (len(settings.auth_secret) < 32 or not settings.smtp_host or not settings.smtp_from_email):
+        raise RuntimeError("Authentication requires AUTH_SECRET (at least 32 characters), SMTP_HOST and SMTP_FROM_EMAIL")
+    if settings.environment == "production" and (not settings.auth_enabled or not settings.auth_cookie_secure):
+        raise RuntimeError("Production requires authentication and HTTPS secure cookies")
     graph = DependencyGraph()
     application.state.database = DatabaseRuntime(settings, graph)
     writer = application.state.database.writer
@@ -71,10 +79,49 @@ app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=li
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
 )
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    path = request.url.path
+    if request.method == "OPTIONS" or not settings.auth_enabled or path == "/api/health" or path in ("/api/auth/request-otp", "/api/auth/resend-otp", "/api/auth/verify-otp", "/api/auth/admin/login"):
+        return await call_next(request)
+    if path == "/" or path.startswith("/docs") or path.startswith("/redoc") or path.startswith("/openapi"):
+        return JSONResponse({"detail": "Authentication required"}, status_code=401)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if origin not in settings.cors_origins:
+            return JSONResponse({"detail": "Untrusted request origin"}, status_code=403)
+        if path not in ("/api/auth/request-otp", "/api/auth/resend-otp", "/api/auth/verify-otp", "/api/auth/admin/login"):
+            csrf = request.cookies.get(CSRF_COOKIE)
+            if not csrf or request.headers.get("x-csrf-token") != csrf:
+                return JSONResponse({"detail": "CSRF token required"}, status_code=403)
+    if path.startswith("/api/auth/") and path in ("/api/auth/me", "/api/auth/logout", "/api/auth/logout-all", "/api/auth/admin/change-password"):
+        return await call_next(request)
+    factory = getattr(getattr(request.app.state, "database", None), "factory", None)
+    if factory is None:
+        return JSONResponse({"detail": "Database unavailable"}, status_code=503)
+    with factory() as db:
+        user = current_user(db, request.cookies.get(COOKIE))
+    if not user:
+        return JSONResponse({"detail": "Authentication required"}, status_code=401)
+    needed = "users" if path.startswith("/api/auth/users") else "audit" if path.startswith("/api/auth/audit") else permission(path, request.method)
+    if needed not in ROLE_PERMISSIONS.get(user.role, set()):
+        return JSONResponse({"detail": "Permission denied"}, status_code=403)
+    response = await call_next(request)
+    if response.status_code < 400:
+        event = ("HARDWARE_VERIFICATION" if path == "/api/model/physical/hardware-verification" else
+                 "EXPERIMENTAL_INFERENCE" if path == "/api/model/physical/experimental-mode" else
+                 "TEMPERATURE_CONFIG" if path == "/api/system/physical-temperature-advisory" and request.method == "POST" else
+                 "REPORT_DOWNLOAD" if path.startswith("/api/reports/") else None)
+        if event:
+            with factory.begin() as db:
+                audit(db, event, "SUCCESS", user.user_id, {"path": path})
+    return response
+
+app.include_router(auth_router)
 app.include_router(health_router)
 app.include_router(hardware_router)
 app.include_router(system_router)

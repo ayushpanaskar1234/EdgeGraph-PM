@@ -252,3 +252,22 @@
 - Created anonymous IEEEtran conference manuscript at docs/paper/edgegraph_pm_ieee.tex and compiled two-page PDF at docs/paper/edgegraph_pm_ieee.pdf.
 - Reported the saved 166/77 physical window split, normal-only held-out result, graph and alert design, and hardware/calibration limitations. No new experiment or software test was performed for the paper.
 - Tectonic compiled successfully; pypdf verified two readable pages with results and references. No commit or push.
+
+## AUTH-001 — Passwordless email OTP and role access (2026-12-15)
+- Implemented schema v4 auth users, OTP challenges, sessions and audit logs; central API authorization, CSRF/origin checks, protected notification WebSocket, SMTP transport, local administrator bootstrap/recovery, React login and user management. Production startup fails closed without authentication/secure cookies.
+- Backed up the existing SQLite database to a temporary file, migrated the copy to v4, and verified all 12 existing table row counts were preserved. The original database was not migrated by this test.
+- Verification: 91 backend tests passed (one existing Starlette/httpx warning), 48 frontend tests passed, TypeScript/production build passed (existing Plotly chunk warning), pip check and git diff --check passed. Automated tests mocked SMTP; no real email was sent.
+- Remaining limits: rate counters are process-local; use a shared limiter before multi-worker internet deployment. No live SMTP or browser end-to-end test was performed. Audit retention policy and comprehensive concurrent OTP tests remain pending. No commit or push.
+
+## AUTH-002 — Dual viewer OTP and administrator password authentication (2026-12-15)
+- Extended auth schema to v5 with username, Argon2id password hash, authentication method, email verification and challenge email. Existing ENGINEER/OPERATOR accounts migrate to VIEWER; legacy OTP administrators require local credential setup and their old sessions are revoked. No monitoring or audit rows are removed.
+- Configurable public viewer registration defaults off. With it enabled, an unknown email creates only an inactive PENDING record; successful OTP verification assigns VIEWER. Administrator OTP cannot grant ADMIN. Admin login and password change use username/password and revoke prior sessions. Frontend has separate USER LOGIN and ADMIN LOGIN tabs; viewer controls are read-only.
+- Temporary copy of the actual database migrated to v5 with all 12 existing table counts preserved. A synthetic v4 auth database migration test verified role demotion and legacy administrator session revocation. No real SMTP delivery or browser end-to-end test was performed.
+- Remaining deployment limit: authentication rate counters are process-local; a shared limiter and privacy review are needed before multi-worker public deployment. No commit or push.
+
+- Final checks: backend 94 passed (one existing Starlette/httpx warning), frontend 50 passed, TypeScript and production build passed (existing Plotly chunk warning), pip check passed. Actual SQLite backup migrated to v5 with 12 prior table counts preserved. No hardware operation, firmware change, model retraining, commit or push.
+
+## AUTH-002.1 — Administrator bootstrap foreign-key correction
+- Root cause: the new administrator and ADMIN_BOOTSTRAP audit event were pending in one SQLAlchemy unit of work without an ORM relationship, allowing the audit INSERT to run before its referenced auth_users row. Added an explicit db.flush() after db.add(user), before audit(); both writes remain in the same transaction.
+- Reviewed viewer registration (pending user is committed before OTP/audit), session creation (persisted user), administrator migration (persisted user) and API viewer creation (audit references the existing administrator actor); none has this new-parent audit ordering issue.
+- Read-only original SQLite check: schema v5, zero administrator rows and zero ADMIN_BOOTSTRAP rows after the failed attempt, confirming rollback. Temporary SQLite tests enforced foreign keys, verified administrator/password-hash/audit persistence, and forced audit FK failure to verify full rollback. Targeted auth tests: 9 passed, one existing Starlette/httpx warning. No real administrator was created by the agent, no original records changed, no commit or push.

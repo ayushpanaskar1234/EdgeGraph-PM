@@ -4,7 +4,7 @@ import type { AnomalyLatest, HardwareStatus, HistoricalPhysicalAssessment, Model
 import PhysicalLiveControls from './PhysicalLiveControls'
 import StatusBadge from './ui/StatusBadge'
 
-export default function PhysicalInferencePanel({ selection, hardware, anomaly, onChanged }: { selection: ModelSelection | null; hardware?: HardwareStatus | null; anomaly?: AnomalyLatest | null; onChanged?: () => Promise<void> }) {
+export default function PhysicalInferencePanel({ selection, hardware, anomaly, onChanged, role = 'ADMIN' }: { selection: ModelSelection | null; hardware?: HardwareStatus | null; anomaly?: AnomalyLatest | null; onChanged?: () => Promise<void>; role?: string }) {
   const [assessment, setAssessment] = useState<HistoricalPhysicalAssessment | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -22,7 +22,7 @@ export default function PhysicalInferencePanel({ selection, hardware, anomaly, o
     <p className="mt-2 text-sm text-slate-300">Model: {physical?.model_id ?? 'unavailable'} · Source: LIVE_HARDWARE · {physical?.feature_count ?? 9} vibration features · {physical?.state ?? 'unavailable'}</p>
     <p className="mt-1 text-sm text-slate-300">Active source: {selection?.source ?? 'none'} · Operating state: {selection?.operating_state ?? 'UNKNOWN'} · Current inference: {selection?.current_inference_eligible ? 'eligible' : 'unavailable'}</p>
     <p className="mt-1 text-sm text-amber-200">{selection?.reason ?? physical?.reason ?? 'Model selection unavailable'}</p>
-    <PhysicalLiveControls selection={selection} hardware={hardware} onChanged={onChanged} />
+    {['ADMIN'].includes(role) ? <PhysicalLiveControls selection={selection} hardware={hardware} onChanged={onChanged} /> : <p className="text-sm text-slate-400">Physical inference controls require Engineer or Administrator access.</p>}
     <p className="mt-2 text-sm">Current physical result: {selection?.source === 'LIVE_HARDWARE' && anomaly?.state === 'READY' && !anomaly.historical ? `${anomaly.result?.classification ?? 'UNAVAILABLE'} · score ${anomaly.result?.decision_function_score.toFixed(5) ?? '—'} · ${anomaly.result?.event_status ?? 'NONE'}` : 'UNAVAILABLE'}</p>
     <p className="text-xs text-amber-200">{selection?.source === 'LIVE_HARDWARE' && anomaly?.state !== 'READY' ? anomaly?.reason : null}</p>
     <p className="mt-2 text-xs text-slate-400">Features: {physical?.feature_names.join(', ') ?? 'unavailable'}. Trained on {physical?.training_windows ?? '—'} windows; evaluated on {physical?.evaluation_windows ?? '—'} independent windows.</p>

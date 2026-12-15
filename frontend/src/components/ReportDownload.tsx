@@ -49,7 +49,7 @@ export default function ReportDownload({ kind, report = false, sessionId }: { ki
       if (start) query.set('start', new Date(start).toISOString())
       if (end) query.set('end', new Date(end).toISOString())
       const suffix = type === 'pdf' ? 'condition.pdf' : `${type}.csv`
-      const response = await fetch(`${API_BASE_URL}/api/reports/${encodeURIComponent(selected)}/${suffix}?${query}`, { cache: 'no-store' })
+      const response = await fetch(`${API_BASE_URL}/api/reports/${encodeURIComponent(selected)}/${suffix}?${query}`, { cache: 'no-store', credentials: 'include' })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         throw new Error(typeof body?.detail === 'string' ? body.detail : `Download failed (HTTP ${response.status})`)

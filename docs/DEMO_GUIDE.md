@@ -1,5 +1,9 @@
 # EdgeGraph-PM demonstration guide
 
+## Sign-in before the demonstration
+
+Follow [authentication setup](AUTHENTICATION_SETUP.md), bootstrap or migrate an administrator locally, and sign in on the ADMIN LOGIN tab with the username and password. A verified email OTP on the USER LOGIN tab grants read-only VIEWER access. Never show passwords, OTPs or SMTP credentials in screenshots. Viewers can observe permitted dashboard data and reports; only administrators control acquisition, physical verification, thresholds, and accounts. Existing hardware gates still apply.
+
 ## TASK-017 saved-session report demonstration
 
 Start both local services, then open **Overview → Generate Condition Report**. In the dialog select a saved session, optionally choose its source and a date/time range, and download the PDF. The same report control is on **Alerts & History**. The other pages provide their matching CSV export: sensor readings on Live Monitoring, features on Signal Analysis, inference results on AI Diagnostics, dependency impacts on Machine Network, and alerts on Alerts & History. The download uses saved records and does not run the motor. Inspect source and session labels before presenting values. A header-only CSV means that category has no saved rows in the selected session; it is not a failed download. Existing physical session `fd0d03eb-2585-4945-8694-ee40d341aca7` has saved physical readings and features but no saved inference, alert notification or graph impact rows. Its offline historical model assessment elsewhere in the app must not be presented as a saved live inference in this report. Physical temperature remains uncalibrated, and impact indices are potential virtual dependencies rather than failure probabilities.

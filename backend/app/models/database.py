@@ -13,6 +13,56 @@ class SchemaVersion(Base):
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
 
 
+class UserRow(Base):
+    __tablename__ = "auth_users"
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True, nullable=True)
+    username: Mapped[str | None] = mapped_column(String(80), unique=True, index=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    auth_method: Mapped[str] = mapped_column(String(32), default="EMAIL_OTP")
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    role: Mapped[str] = mapped_column(String(16))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))
+    last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class OtpRow(Base):
+    __tablename__ = "auth_otp_challenges"
+    challenge_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("auth_users.user_id"), index=True, nullable=True)
+    email: Mapped[str | None] = mapped_column(String(254), index=True, nullable=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[str] = mapped_column(String(40))
+    expires_at: Mapped[str] = mapped_column(String(40))
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AuthSessionRow(Base):
+    __tablename__ = "auth_sessions"
+    session_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("auth_users.user_id"), index=True)
+    token_digest: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+    expires_at: Mapped[str] = mapped_column(String(40))
+    last_activity_at: Mapped[str] = mapped_column(String(40))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SecurityAuditRow(Base):
+    __tablename__ = "security_audit_logs"
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("auth_users.user_id"), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(64))
+    timestamp: Mapped[str] = mapped_column(String(40), index=True)
+    result: Mapped[str] = mapped_column(String(32))
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class MachineRow(Base):
     __tablename__ = "machines"
     machine_id: Mapped[str] = mapped_column(String(16), primary_key=True)

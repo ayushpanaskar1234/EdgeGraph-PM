@@ -24,7 +24,7 @@ def test_database_initialization_and_seed(tmp_path):
     graph = DependencyGraph()
     engine, factory = create_database(config, graph)
     with factory() as session:
-        assert len(Base.metadata.tables) == 13
+        assert len(Base.metadata.tables) == 17
         assert session.scalar(select(func.count()).select_from(MachineRow)) == 5
         assert session.scalar(select(func.count()).select_from(EdgeRow)) == 5
         assert session.execute(text("PRAGMA foreign_keys")).scalar_one() == 1
@@ -42,7 +42,7 @@ def test_writer_order_dedup_event_and_snapshot(tmp_path, monkeypatch):
     graph = DependencyGraph()
     engine, factory = create_database(config, graph)
     writer = PersistenceWriter(config, factory, graph)
-    assert writer.status(True, None)["schema_version"] == 3
+    assert writer.status(True, None)["schema_version"] == 5
     writer.start()
     now = datetime.now(timezone.utc)
     writer.submit("session_start", {"session_id": "s1", "machine_id": "M01", "source": "SIMULATED",

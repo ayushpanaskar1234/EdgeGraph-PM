@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.api.history import database_session
 from app.models.database import NotificationRow
+from app.core.config import settings
+from app.services.auth import COOKIE, current_user
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
@@ -44,6 +46,16 @@ def history(session: Session = Depends(database_session),
 
 @router.websocket("/ws")
 async def stream(websocket: WebSocket):
+    if settings.auth_enabled:
+        if websocket.headers.get("origin") not in settings.cors_origins:
+            await websocket.close(code=1008)
+            return
+        factory = websocket.app.state.database.factory
+        with factory() as db:
+            user = current_user(db, websocket.cookies.get(COOKIE))
+        if not user:
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     service = websocket.app.state.live_alerts
     service.reconcile()
@@ -52,6 +64,11 @@ async def stream(websocket: WebSocket):
         after = service.head_id()
     try:
         while True:
+            if settings.auth_enabled:
+                with factory() as db:
+                    if not current_user(db, websocket.cookies.get(COOKIE)):
+                        await websocket.close(code=1008)
+                        return
             service.reconcile()
             events = service.since(after)
             for event in events:

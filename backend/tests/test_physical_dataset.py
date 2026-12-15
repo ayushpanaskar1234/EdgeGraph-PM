@@ -75,7 +75,7 @@ def test_version_one_database_migrates_without_losing_history(tmp_path):
         db.execute("UPDATE schema_version SET version = 1")
     engine, factory = create_database(Settings(database_path=path), DependencyGraph())
     with factory() as session:
-        assert session.scalar(select(SchemaVersion.version)) == 3
+        assert session.scalar(select(SchemaVersion.version)) == 5
         assert session.get(SessionRow, "old").source == "LIVE_HARDWARE"
         assert session.get(PhysicalSessionRow, "old") is None
     engine.dispose()

@@ -53,6 +53,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); vi.clearAllMocks() })
 
 describe('simulation dashboard', () => {
+  it('keeps viewer simulation controls disabled', async () => {
+    render(<Dashboard authUser={{ full_name: 'Viewer', email: 'viewer@example.com', role: 'VIEWER' }} />)
+    const start = await screen.findByRole('button', { name: 'Start Simulation' })
+    expect((start as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Stop Simulation' }) as HTMLButtonElement).disabled).toBe(true)
+  })
   it('labels a hardware source and prevents starting simulation concurrently', async () => {
     vi.mocked(getSystemStatus).mockResolvedValue({ ...status, selected_source: 'LIVE_HARDWARE', active_data_source: 'LIVE_HARDWARE', acquisition_status: 'RUNNING', hardware_status: 'RECEIVING_DATA', session_id: 'physical-session' })
     vi.mocked(getLatest).mockResolvedValue({ ...empty, source: 'LIVE_HARDWARE', session_id: 'physical-session', acquisition_status: 'RUNNING' })

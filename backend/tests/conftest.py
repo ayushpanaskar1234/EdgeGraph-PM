@@ -8,3 +8,4 @@ from app.core.config import settings
 @pytest.fixture(autouse=True)
 def isolated_database(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_path", tmp_path / "test-edgegraph.db")
+    monkeypatch.setattr(settings, "auth_enabled", False)

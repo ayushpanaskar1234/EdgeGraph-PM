@@ -1,6 +1,7 @@
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
+import os
 
 
 class Settings(BaseSettings):
@@ -9,6 +10,17 @@ class Settings(BaseSettings):
     app_name: str = "EdgeGraph-PM API"
     app_version: str = "0.1.0"
     environment: str = "development"
+    auth_enabled: bool = Field(default=True, validation_alias="AUTH_ENABLED")
+    auth_secret: str = Field(default="", validation_alias="AUTH_SECRET")
+    smtp_host: str = Field(default="", validation_alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, validation_alias="SMTP_PORT")
+    smtp_username: str = Field(default="", validation_alias="SMTP_USERNAME")
+    smtp_password: str = Field(default="", validation_alias="SMTP_PASSWORD")
+    smtp_from_email: str = Field(default="", validation_alias="SMTP_FROM_EMAIL")
+    smtp_from_name: str = Field(default="EdgeGraph-PM", validation_alias="SMTP_FROM_NAME")
+    smtp_security_mode: str = Field(default="STARTTLS", validation_alias="SMTP_SECURITY_MODE")
+    auth_cookie_secure: bool = Field(default=False, validation_alias="AUTH_COOKIE_SECURE")
+    public_viewer_registration: bool = Field(default=False, validation_alias="PUBLIC_VIEWER_REGISTRATION")
     # Comma-separated so a plain environment variable works without JSON syntax.
     allowed_frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     vibration_hz: float = Field(default=100.0, ge=40.0, le=500.0)

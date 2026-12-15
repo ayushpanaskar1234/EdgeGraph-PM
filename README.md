@@ -1,5 +1,9 @@
 # EdgeGraph-PM
 
+## Authentication (AUTH-002)
+
+The dashboard requires sign-in. Verified email OTP grants read-only VIEWER access; an administrator signs in separately with a username and Argon2id-hashed password. Public viewer registration is configurable and disabled by default. Configure backend SMTP settings and `AUTH_SECRET`, then create or migrate the administrator locally. See [authentication setup](docs/AUTHENTICATION_SETUP.md), [architecture](docs/AUTHENTICATION_ARCHITECTURE.md), and [security guide](docs/SECURITY_GUIDE.md). No real email provider has been tested.
+
 The dashboard includes local real-time notifications for temperature warnings, confirmed vibration anomalies, sensor connection changes, and potential graph impact updates. In-app alerts use a WebSocket with HTTP polling fallback. Sound and browser desktop notices are optional and require user action in System Settings. Saved notification events are available under Alerts & History; test notices stay in the browser only. Physical temperature warnings remain experimental and uncalibrated.
 
 EdgeGraph-PM is a second-year engineering academic prototype for local machine condition monitoring and graph-based dependency impact analysis. One DC motor will be physical; downstream machines will be virtual demonstrations. The planned pipeline is source-labelled ingestion → validation → vibration features → Isolation Forest assessment → directed graph impact → SQLite/FastAPI → React dashboard. Potential graph impact is not a confirmed failure.

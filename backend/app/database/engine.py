@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, inspect, select, update
+from sqlalchemy import create_engine, event, inspect, select, update, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,9 +13,10 @@ from app.graph.engine import DependencyGraph
 from app.models.database import (Base, EdgeRow, EventRow, MachineRow, NotificationRow, OperatingStateRow,
                                  PhysicalSessionRow, SchemaVersion, SessionRow, TemperatureReferenceRow)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 V2_TABLES = {PhysicalSessionRow.__tablename__, OperatingStateRow.__tablename__, TemperatureReferenceRow.__tablename__}
 ADDED_TABLES = V2_TABLES | {NotificationRow.__tablename__}
+AUTH_TABLES = {"auth_users", "auth_otp_challenges", "auth_sessions", "security_audit_logs"}
 
 
 def utc_now() -> str:
@@ -43,14 +44,25 @@ def create_database(config: Settings, graph: DependencyGraph) -> tuple[Engine, s
         if existing:
             with factory() as session:
                 version = session.scalar(select(SchemaVersion.version))
-                added = ADDED_TABLES if version == 1 else {NotificationRow.__tablename__} if version == 2 else set()
+                added = ADDED_TABLES | AUTH_TABLES if version == 1 else {NotificationRow.__tablename__} | AUTH_TABLES if version == 2 else AUTH_TABLES if version == 3 else set()
                 required = set(Base.metadata.tables) - added
-                if version not in (1, 2, SCHEMA_VERSION) or not required.issubset(existing):
+                if version not in (1, 2, 3, 4, SCHEMA_VERSION) or not required.issubset(existing):
                     raise RuntimeError(f"Incompatible database schema version: {version}")
-            if version in (1, 2):
+            if version in (1, 2, 3, 4):
                 with engine.begin() as connection:
                     for name in sorted(added):
                         Base.metadata.tables[name].create(connection, checkfirst=True)
+                    if version == 4:
+                        for column in ("username VARCHAR(80)", "password_hash VARCHAR(255)",
+                                       "auth_method VARCHAR(32) NOT NULL DEFAULT 'EMAIL_OTP'",
+                                       "email_verified BOOLEAN NOT NULL DEFAULT 1"):
+                            connection.execute(text(f"ALTER TABLE auth_users ADD COLUMN {column}"))
+                        connection.execute(text("CREATE UNIQUE INDEX ix_auth_users_username ON auth_users(username)"))
+                        connection.execute(text("ALTER TABLE auth_otp_challenges ADD COLUMN email VARCHAR(254)"))
+                        connection.execute(text("CREATE INDEX ix_auth_otp_challenges_email ON auth_otp_challenges(email)"))
+                        connection.execute(text("UPDATE auth_users SET role='VIEWER' WHERE role IN ('ENGINEER','OPERATOR')"))
+                        connection.execute(text("UPDATE auth_users SET auth_method='LEGACY_ADMIN_PENDING' WHERE role='ADMIN'"))
+                        connection.execute(text("UPDATE auth_sessions SET revoked=1 WHERE user_id IN (SELECT user_id FROM auth_users WHERE role='ADMIN')"))
                     connection.execute(update(SchemaVersion).values(version=SCHEMA_VERSION))
         else:
             Base.metadata.create_all(engine)
