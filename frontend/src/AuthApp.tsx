@@ -1,80 +1,148 @@
-import { useEffect, useState } from 'react'
-import Dashboard from './pages/Dashboard'
+import { lazy, Suspense, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
+import AuthScene from './components/AuthScene'
 import { API_BASE_URL, csrfToken } from './services/api'
+import './AuthApp.css'
 
-type User = { user_id: string; full_name: string; email: string; role: string; active: boolean; last_login_at: string | null }
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+type User = { user_id: string; full_name: string; email: string | null; role: string; active: boolean; last_login_at: string | null }
 type State = 'loading' | 'login' | 'code' | 'ready'
-async function authRequest(path: string, body?: object, method = 'POST') {
-  const response = await fetch(`${API_BASE_URL}/api/auth/${path}`, { method, credentials: 'include',
+type Method = 'user' | 'admin'
+
+async function authRequest(path: string, body?: object) {
+  const response = await fetch(`${API_BASE_URL}/api/auth/${path}`, { method: 'POST', credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() }, body: body ? JSON.stringify(body) : undefined })
   const data = await response.json()
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`)
   return data
 }
 
+function FormIcon({ name }: { name: 'mail' | 'user' | 'lock' | 'eye' | 'eye-off' | 'shield' }) {
+  const lines = {
+    mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m4 7 8 6 8-6" /></>,
+    user: <><circle cx="12" cy="8" r="3" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
+    lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 1 1 8 0v3" /></>,
+    eye: <><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z" /><circle cx="12" cy="12" r="2.5" /></>,
+    'eye-off': <><path d="M3 3 21 21M10 6.2A12 12 0 0 1 12 6c6 0 10 6 10 6a16 16 0 0 1-3.1 3.4M6.2 8.1A15 15 0 0 0 2 12s4 6 10 6a11 11 0 0 0 4-.8" /></>,
+    shield: <><path d="m12 2 8 4v6c0 5-3.3 8-8 10-4.7-2-8-5-8-10V6z" /><path d="m9 12 2 2 4-4" /></>,
+  }
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{lines[name]}</svg>
+}
+
+function OtpBoxes({ digits, onChange }: { digits: string[]; onChange: (next: string[]) => void }) {
+  const refs = useRef<Array<HTMLInputElement | null>>([])
+  const setDigits = (index: number, raw: string) => {
+    const filtered = raw.replace(/\D/g, '').slice(0, 6)
+    const next = [...digits]
+    if (filtered.length > 1) filtered.split('').forEach((digit, position) => { if (index + position < 6) next[index + position] = digit })
+    else next[index] = filtered
+    onChange(next)
+    if (filtered) refs.current[Math.min(5, index + filtered.length)]?.focus()
+  }
+  const paste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const value = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6)
+    if (!value) return
+    event.preventDefault()
+    onChange(Array.from({ length: 6 }, (_, index) => value[index] ?? ''))
+    refs.current[Math.min(5, value.length)]?.focus()
+  }
+  const key = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
+    if (event.key === 'Backspace' && !digits[index] && index > 0) {
+      const next = [...digits]; next[index - 1] = ''; onChange(next); refs.current[index - 1]?.focus()
+    }
+    if (event.key === 'ArrowLeft' && index > 0) refs.current[index - 1]?.focus()
+    if (event.key === 'ArrowRight' && index < 5) refs.current[index + 1]?.focus()
+  }
+  return <fieldset className="auth-otp-field"><legend>Six-digit code</legend><div className="auth-otp-row" onPaste={paste}>{digits.map((digit, index) => <input key={index} ref={element => { refs.current[index] = element }} aria-label={`Digit ${index + 1} of 6`} inputMode="numeric" pattern="[0-9]*" autoComplete={index === 0 ? 'one-time-code' : 'off'} maxLength={index === 0 ? 6 : 1} value={digit} onChange={event => setDigits(index, event.target.value)} onKeyDown={event => key(event, index)} autoFocus={index === 0} />)}</div></fieldset>
+}
+
 export default function AuthApp() {
   const [state, setState] = useState<State>('loading')
   const [user, setUser] = useState<User | null>(null)
-  const [email, setEmail] = useState('')
-  const [method, setMethod] = useState<'user' | 'admin'>('user')
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
+  const [method, setMethod] = useState<Method>('user')
+  const [email, setEmail] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [code, setCode] = useState('')
+  const [digits, setDigits] = useState<string[]>(Array(6).fill(''))
   const [challenge, setChallenge] = useState('')
-  const [remember, setRemember] = useState(false)
-  const [error, setError] = useState('')
-  const [until, setUntil] = useState(0)
-  const [remaining, setRemaining] = useState(0)
+  const [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const [cooldownUntil, setCooldownUntil] = useState(0), [expiresAt, setExpiresAt] = useState(0), [clock, setClock] = useState(Date.now())
   const [busy, setBusy] = useState(false)
+  const [paused, setPaused] = useState(() => document.hidden)
+  const inFlight = useRef(false)
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/auth/me`, { credentials: 'include' }).then(async r => {
-      if (!r.ok) throw new Error('Sign in required')
-      const data = await r.json(); setUser(data.user); setState('ready')
+    fetch(`${API_BASE_URL}/api/auth/me`, { credentials: 'include' }).then(async response => {
+      if (!response.ok) throw new Error('Sign in required')
+      const data = await response.json(); setUser(data.user); setState('ready')
     }).catch(() => setState('login'))
-    const expired = () => { setUser(null); setState('login') }
+    const expired = () => { setUser(null); setState('login'); setError('Your session ended. Please sign in again.') }
     window.addEventListener('edgegraph:session-expired', expired)
-    return () => window.removeEventListener('edgegraph:session-expired', expired)
+    const visibility = () => setPaused(document.hidden)
+    document.addEventListener('visibilitychange', visibility)
+    return () => { window.removeEventListener('edgegraph:session-expired', expired); document.removeEventListener('visibilitychange', visibility) }
   }, [])
-  useEffect(() => { const timer = window.setInterval(() => setRemaining(Math.max(0, Math.ceil((until - Date.now()) / 1000))), 1000); return () => clearInterval(timer) }, [until])
-  const send = async (resend = false) => {
-    setBusy(true); setError('')
-    try { const data = await authRequest(resend ? 'resend-otp' : 'request-otp', { email }); setChallenge(data.challenge_id); setCode(''); setUntil(Date.now() + 60000); setState('code') }
-    catch (err) { setError(err instanceof Error ? err.message : 'Request failed') }
-    finally { setBusy(false) }
+  useEffect(() => {
+    if (state !== 'code') return
+    const tick = () => setClock(Date.now())
+    const timer = window.setInterval(() => { if (!document.hidden) tick() }, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
+  }, [state])
+
+  const run = async (operation: () => Promise<void>) => {
+    if (inFlight.current) return
+    inFlight.current = true; setBusy(true); setError('')
+    try { await operation() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Authentication failed. Please try again.') }
+    finally { inFlight.current = false; setBusy(false) }
   }
-  const verify = async () => {
-    setBusy(true); setError('')
-    try { const data = await authRequest('verify-otp', { challenge_id: challenge, code, remember_me: remember }); setUser(data.user); setState('ready') }
-    catch (err) { setError(err instanceof Error ? err.message : 'Verification failed') }
-    finally { setBusy(false) }
+  const send = (resend = false) => run(async () => {
+    const data = await authRequest(resend ? 'resend-otp' : 'request-otp', { email })
+    setChallenge(data.challenge_id); setDigits(Array(6).fill(''))
+    setCooldownUntil(Date.now() + 60_000); setExpiresAt(Date.now() + 300_000); setClock(Date.now())
+    setNotice(data.message ?? 'If eligible, a code will be sent.'); setState('code')
+  })
+  const verify = () => run(async () => {
+    const data = await authRequest('verify-otp', { challenge_id: challenge, code: digits.join('') })
+    setNotice('Verification accepted. Opening dashboard.'); setUser(data.user); setState('ready')
+  })
+  const adminLogin = () => run(async () => {
+    const data = await authRequest('admin/login', { username, password })
+    setPassword(''); setNotice('Signed in. Opening dashboard.'); setUser(data.user); setState('ready')
+  })
+  const logout = async () => { await authRequest('logout'); setUser(null); setState('login'); setNotice('You have signed out.') }
+  const switchMethod = (next: Method) => { setMethod(next); setState('login'); setError(''); setNotice(''); setDigits(Array(6).fill('')); setPassword('') }
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, next: Method) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); switchMethod(next); tabRefs.current[next === 'user' ? 0 : 1]?.focus() }
   }
-  const adminLogin = async () => {
-    setBusy(true); setError('')
-    try { const data = await authRequest('admin/login', { username, password, remember_me: remember }); setPassword(''); setUser(data.user); setState('ready') }
-    catch (err) { setError(err instanceof Error ? err.message : 'Sign-in failed') }
-    finally { setBusy(false) }
-  }
-  const logout = async () => { try { await authRequest('logout') } finally { setUser(null); setState('login') } }
-  if (state === 'loading') return <main className="min-h-screen bg-slate-950 p-8 text-slate-100" role="status">Checking authentication…</main>
-  if (state === 'ready' && user) return <Dashboard authUser={user} onLogout={logout} />
-  return <main className="min-h-screen bg-slate-950 text-slate-100 grid lg:grid-cols-2">
-    <section className="p-10 lg:p-20 bg-slate-900"><h1 className="text-3xl font-bold text-cyan-300">EdgeGraph-PM</h1><p className="mt-2 text-slate-300">Academic Monitoring Prototype</p><h2 className="mt-16 text-2xl">Machine condition monitoring</h2><ul className="mt-6 space-y-3 text-slate-300"><li>Vibration analysis</li><li>AI anomaly detection</li><li>Graph dependency analysis</li><li>Real-time notifications</li></ul></section>
-    <section className="p-10 lg:p-20 flex items-center"><div className="w-full max-w-md space-y-5"><h2 className="text-2xl font-semibold">Welcome</h2>
-      <div role="tablist" aria-label="Login method" className="flex gap-2"><button type="button" role="tab" aria-selected={method === 'user'} onClick={() => { setMethod('user'); setState('login'); setError('') }} className="rounded border border-cyan-500 px-4 py-2 text-cyan-200">USER LOGIN</button><button type="button" role="tab" aria-selected={method === 'admin'} onClick={() => { setMethod('admin'); setState('login'); setError('') }} className="rounded border border-cyan-500 px-4 py-2 text-cyan-200">ADMIN LOGIN</button></div>
-      <p className="text-slate-300">{method === 'user' ? 'Email verification grants read-only dashboard access.' : 'Administrators sign in with a username and password.'}</p>
-      {method === 'admin' ? <form onSubmit={e => { e.preventDefault(); void adminLogin() }} className="space-y-4">
-        <label className="block">Username<input autoComplete="username" required value={username} onChange={e => setUsername(e.target.value)} className="mt-1 w-full rounded border border-slate-500 bg-slate-800 p-3 text-white focus:outline-cyan-300" /></label>
-        <label className="block">Password<input type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} className="mt-1 w-full rounded border border-slate-500 bg-slate-800 p-3 text-white focus:outline-cyan-300" /></label>
-        <button type="button" onClick={() => setShowPassword(v => !v)} className="text-cyan-300">{showPassword ? 'Hide password' : 'Show password'}</button><label className="flex gap-2"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember me</label>
-        {error && <p role="alert" className="text-rose-300">{error}</p>}<button disabled={busy} className="w-full rounded bg-cyan-500 p-3 font-semibold text-slate-950 disabled:opacity-50">Sign In</button>
-      </form> : <form onSubmit={e => { e.preventDefault(); void (state === 'code' ? verify() : send()) }} className="space-y-4">
-        <label className="block">Email address<input type="email" autoComplete="email" required value={email} disabled={state === 'code'} onChange={e => setEmail(e.target.value)} className="mt-1 w-full rounded border border-slate-500 bg-slate-800 p-3 text-white focus:outline-cyan-300" /></label>
-        {state === 'code' && <><label className="block">Six-digit code<input autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} className="mt-1 w-full rounded border border-slate-500 bg-slate-800 p-3 tracking-widest text-white focus:outline-cyan-300" /></label><label className="flex gap-2"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember me</label><p className="text-sm text-slate-300">Code expires after five minutes.</p></>}
-        {error && <p role="alert" className="text-rose-300">{error}</p>}
-        <button disabled={busy} className="w-full rounded bg-cyan-500 p-3 font-semibold text-slate-950 disabled:opacity-50">{state === 'code' ? 'Verify and Sign In' : 'Send verification code'}</button>
-      </form>}
-      {method === 'user' && state === 'code' && <div className="flex gap-4 text-sm"><button disabled={busy || remaining > 0} onClick={() => void send(true)} className="text-cyan-300 disabled:text-slate-500">Resend {remaining > 0 ? `(${remaining}s)` : ''}</button><button onClick={() => { setState('login'); setCode(''); setError('') }} className="text-cyan-300">Change email</button></div>}
-    </div></section>
+  const cooldown = Math.max(0, Math.ceil((cooldownUntil - clock) / 1000))
+  const expiry = Math.max(0, Math.ceil((expiresAt - clock) / 1000))
+  if (state === 'loading') return <main className="auth-loading" role="status"><span className="auth-spinner" />Checking secure access…</main>
+  if (state === 'ready' && user) return <Suspense fallback={<main className="auth-loading" role="status"><span className="auth-spinner" />Opening dashboard…</main>}><Dashboard authUser={{ ...user, email: user.email ?? '' }} onLogout={logout} /></Suspense>
+  return <main className="auth-page" data-paused={paused}><a className="auth-skip" href="#auth-form">Skip to sign in</a><AuthScene />
+    <section className="auth-access" aria-label="Secure access"><div className="auth-access-aura" aria-hidden="true" /><div className="auth-card" id="auth-form">
+      <div className="auth-security"><span><FormIcon name="shield" /></span> SECURE ACCESS <i aria-hidden="true" /></div>
+      <div className="auth-card-heading"><p>WELCOME TO EDGEGRAPH-PM</p><h2>Access your workspace</h2><span>Choose your sign-in method to continue.</span></div>
+      <div className="auth-tabs" role="tablist" aria-label="Login method"><span className="auth-tab-indicator" data-method={method} aria-hidden="true" />
+        <button ref={element => { tabRefs.current[0] = element }} type="button" role="tab" id="auth-user-tab" aria-controls="auth-login-panel" aria-selected={method === 'user'} tabIndex={method === 'user' ? 0 : -1} onClick={() => switchMethod('user')} onKeyDown={event => onTabKey(event, 'admin')}><FormIcon name="mail" /> USER LOGIN</button>
+        <button ref={element => { tabRefs.current[1] = element }} type="button" role="tab" id="auth-admin-tab" aria-controls="auth-login-panel" aria-selected={method === 'admin'} tabIndex={method === 'admin' ? 0 : -1} onClick={() => switchMethod('admin')} onKeyDown={event => onTabKey(event, 'user')}><FormIcon name="shield" /> ADMIN LOGIN</button>
+      </div>
+      <div role="tabpanel" id="auth-login-panel" aria-labelledby={method === 'admin' ? 'auth-admin-tab' : 'auth-user-tab'} className="auth-form-panel" key={method}>
+        <p className="auth-access-description">{method === 'user' ? 'Read-only monitoring access with email verification.' : 'Authorized administrator access with username and password.'}</p>
+        {method === 'admin' ? <form onSubmit={event => { event.preventDefault(); void adminLogin() }} className="auth-form">
+          <label className="auth-field"><span>Username</span><span className="auth-input-wrap"><FormIcon name="user" /><input autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} placeholder="Enter your username" disabled={busy} /></span></label>
+          <label className="auth-field"><span>Password</span><span className="auth-input-wrap"><FormIcon name="lock" /><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} placeholder="Enter your password" disabled={busy} /><button type="button" className="auth-visibility" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}><FormIcon name={showPassword ? 'eye-off' : 'eye'} /></button></span></label>
+          {error && <p className="auth-error" role="alert"><span aria-hidden="true">!</span>{error}</p>}
+          <button className="auth-primary" disabled={busy}>{busy && <span className="auth-spinner" aria-hidden="true" />}{busy ? 'Signing in…' : 'Sign In'}<span aria-hidden="true">→</span></button>
+        </form> : <form onSubmit={event => { event.preventDefault(); void (state === 'code' ? verify() : send()) }} className="auth-form">
+          <label className="auth-field"><span>Email address</span><span className="auth-input-wrap"><FormIcon name="mail" /><input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" disabled={busy || state === 'code'} /></span></label>
+          {state === 'code' && <div className="auth-code-step"><OtpBoxes digits={digits} onChange={setDigits} /><div className="auth-code-meta"><span>Code expires in <strong>{Math.floor(expiry / 60)}:{String(expiry % 60).padStart(2, '0')}</strong></span><button type="button" onClick={() => { setState('login'); setDigits(Array(6).fill('')); setNotice(''); setError('') }} disabled={busy}>Change email</button></div><div className="auth-resend"><button type="button" disabled={busy || cooldown > 0} onClick={() => void send(true)}>Resend code</button><span aria-live="polite">{cooldown > 0 ? `Available in ${cooldown}s` : 'You can request a new code.'}</span></div></div>}
+          {error && <p className="auth-error" role="alert"><span aria-hidden="true">!</span>{error}</p>}
+          {notice && <p className="auth-notice" role="status">{notice}</p>}
+          <button className="auth-primary" disabled={busy || (state === 'code' && digits.some(digit => !digit))}>{busy && <span className="auth-spinner" aria-hidden="true" />}{busy ? 'Please wait…' : state === 'code' ? 'Verify and Sign In' : 'Send Verification Code'}<span aria-hidden="true">→</span></button>
+        </form>}
+      </div>
+      <div className="auth-card-footer"><span className="auth-footer-mark" />Protected workspace access <span>·</span> EdgeGraph-PM academic prototype</div>
+    </div><p className="auth-access-note">Illustrative visuals on this page do not represent live machine data.</p></section>
   </main>
 }

@@ -54,7 +54,7 @@ afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); vi.clea
 
 describe('simulation dashboard', () => {
   it('keeps viewer simulation controls disabled', async () => {
-    render(<Dashboard authUser={{ full_name: 'Viewer', email: 'viewer@example.com', role: 'VIEWER' }} />)
+    render(<Dashboard authUser={{ full_name: 'Viewer', email: 'viewer@example.com', role: 'VIEWER' }} onLogout={() => {}} />)
     const start = await screen.findByRole('button', { name: 'Start Simulation' })
     expect((start as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Stop Simulation' }) as HTMLButtonElement).disabled).toBe(true)
@@ -88,6 +88,35 @@ describe('simulation dashboard', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Live Monitoring' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
     expect(document.querySelector('.app-frame')?.classList.contains('sidebar-collapsed')).toBe(false)
+  })
+  it('opens the compact system and profile menus without losing route state', async () => {
+    render(<Dashboard authUser={{ full_name: 'Viewer', email: 'viewer@example.com', role: 'VIEWER' }} onLogout={() => {}} />)
+    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    fireEvent.click(screen.getByText('System'))
+    expect(screen.getByText('System status')).toBeTruthy()
+    fireEvent.click(screen.getByText('Viewer', { selector: '.shell-profile-name' }))
+    expect(screen.getByText('VIEWER access')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy()
+  })
+  it('keeps viewer-only settings categories and the system status available', async () => {
+    render(<Dashboard authUser={{ full_name: 'Viewer', email: 'viewer@example.com', role: 'VIEWER' }} />)
+    fireEvent.click(screen.getByRole('link', { name: 'System Settings' }))
+    const categories = await screen.findByRole('navigation', { name: 'Settings categories' })
+    expect(within(categories).getByRole('button', { name: 'System information' })).toBeTruthy()
+    expect(within(categories).queryByRole('button', { name: 'Hardware connection' })).toBeNull()
+    fireEvent.click(within(categories).getByRole('button', { name: 'System information' }))
+    expect(await screen.findByText('http://127.0.0.1:8000')).toBeTruthy()
+  })
+  it('keeps unsaved dataset descriptions while changing settings categories', async () => {
+    render(<Dashboard />)
+    fireEvent.click(screen.getByRole('link', { name: 'System Settings' }))
+    const categories = await screen.findByRole('navigation', { name: 'Settings categories' })
+    fireEvent.click(within(categories).getByRole('button', { name: 'Physical dataset collection' }))
+    const description = screen.getByLabelText('Normal operating conditions confirmed by you') as HTMLInputElement
+    fireEvent.change(description, { target: { value: 'Observed stable run with no load' } })
+    fireEvent.click(within(categories).getByRole('button', { name: 'General' }))
+    fireEvent.click(within(categories).getByRole('button', { name: 'Physical dataset collection' }))
+    expect(description.value).toBe('Observed stable run with no load')
   })
 
   it('does not display a previous session reading as current', async () => {

@@ -12,7 +12,7 @@ Only a local CLI can create or migrate an administrator. Usernames are normalize
 
 ## Sessions and permissions
 
-Both methods issue a server-managed session with a random token stored only as a digest. The token is delivered by HttpOnly cookie. Normal sessions expire after eight hours; remember-me sessions after seven days; idle sessions expire after two hours. Mutations require an allowed Origin and matching CSRF cookie/header. The notification WebSocket validates origin and session on connect and during delivery. The API denies every endpoint by default except health and authentication entry points.
+Both methods issue a server-managed session with a random token stored only as a digest. The token is delivered by a non-persistent HttpOnly browser session cookie; the CSRF cookie is also non-persistent. Sessions have an eight-hour absolute expiry and expire after two idle hours. Each backend startup revokes every previously issued login row before serving requests, so a full restart requires sign-in again. This is a single-worker local design: starting another worker against the same database would revoke existing logins. Browser session restoration can preserve session cookies despite a normal browser close; it cannot override backend startup revocation. Refresh, internal navigation and temporary frontend reconnects retain a valid current session. Logout revokes its row and clears both cookies; protected WebSockets recheck validity during delivery and close after revocation. Mutations require an allowed Origin and matching CSRF cookie/header. The API denies every endpoint by default except health and authentication entry points.
 
 | Permission | ADMIN | VIEWER |
 |---|---|---|

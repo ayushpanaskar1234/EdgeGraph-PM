@@ -4,7 +4,7 @@ import type { AnomalyHistory, ModelMetadataResponse, Scenario, SimulationStatus 
 import AppShell, { pageForPath, type PagePath } from '../components/layout/AppShell'
 import { NotificationProvider } from '../components/notifications/NotificationProvider'
 import ReportDownload from '../components/ReportDownload'
-import UserManagement from '../components/UserManagement'
+import EmptyState from '../components/ui/EmptyState'
 import { LiveMonitoringPage, OverviewPage, SettingsPage, SignalAnalysisPage, TemperatureAdvisoryPanel, type WorkspaceData } from './WorkspacePages'
 
 const AIMonitoringPanel = lazy(() => import('../components/AIMonitoringPanel'))
@@ -21,7 +21,7 @@ const scenarios: { value: Scenario; label: string }[] = [
   { value: 'ELEVATED_TEMPERATURE', label: 'Elevated Temperature' },
 ]
 
-export default function Dashboard({ authUser, onLogout }: { authUser?: { full_name: string; email: string; role: string }; onLogout?: () => void }) {
+export default function Dashboard({ authUser, onLogout }: { authUser?: { full_name: string; email: string; role: string }; onLogout?: () => void | Promise<void> }) {
   const [page, setPage] = useState<PagePath>(() => pageForPath(window.location.pathname))
   const [connection, setConnection] = useState<Connection>('checking')
   const [data, setData] = useState<Snapshot>(blank)
@@ -63,12 +63,17 @@ export default function Dashboard({ authUser, onLogout }: { authUser?: { full_na
         extra.vibrationHistory = vibrationHistory.session_id === system.session_id ? vibrationHistory : null
         extra.temperatureHistory = temperatureHistory.session_id === system.session_id ? temperatureHistory : null
       }
-      if (page === '/signal-analysis') extra.fft = await getLatestFFT()
+      if (page === '/signal-analysis') {
+        const [fft, vibrationHistory] = await Promise.all([getLatestFFT(), getVibrationHistory()])
+        extra.fft = fft
+        extra.vibrationHistory = vibrationHistory.session_id === system.session_id ? vibrationHistory : null
+      }
       if (page === '/diagnostics') {
         const [metadata, anomalyHistory, alerts] = await Promise.all([getModelMetadata(), getAnomalyHistory(), getAlerts()])
         extra.metadata = metadata
         extra.anomalyHistory = anomalyHistory.session_id === system.session_id ? anomalyHistory : null
         extra.alerts = alerts
+        if (authUser?.role === 'ADMIN' || !authUser) extra.hardware = await getHardwareStatus().catch(() => null)
       }
       if (page === '/' || page === '/network') extra.graph = await getGraph()
       if (page === '/') extra.alerts = await getAlerts()
@@ -130,17 +135,17 @@ export default function Dashboard({ authUser, onLogout }: { authUser?: { full_na
   </section>
 
   let content
-  if (page === '/') content = <OverviewPage data={view} navigate={navigate} />
+  if (page === '/') content = <OverviewPage data={view} navigate={navigate} role={authUser?.role ?? 'ADMIN'} />
   else if (page === '/monitoring') content = <LiveMonitoringPage data={view} />
   else if (page === '/signal-analysis') content = <SignalAnalysisPage data={view} />
   else if (page === '/diagnostics') content = view.model && view.metadata && view.anomaly && view.anomalyHistory && view.alerts
     ? <div className="space-y-5"><PhysicalInferencePanel selection={view.modelSelection} hardware={view.hardware} anomaly={view.anomaly} onChanged={refresh} role={authUser?.role} /><TemperatureAdvisoryPanel advisory={view.system?.temperature_advisory} /><AIMonitoringPanel model={view.model} metadata={view.metadata} anomaly={view.anomaly} history={view.anomalyHistory} alerts={view.alerts} /></div>
-    : <section className="panel"><h2>AI diagnostics</h2><p className="mt-3 text-sm text-slate-400">{online ? 'Loading model assessment…' : 'Model assessment unavailable while the API is disconnected.'}</p></section>
-  else if (page === '/network') content = view.graph ? <MachineGraphPanel graph={view.graph} /> : <section className="panel"><h2>Machine Dependency Network</h2><p className="mt-3 text-sm text-slate-400">{online ? 'Loading graph…' : 'Graph unavailable while the API is disconnected.'}</p></section>
-  else if (page === '/history') content = online ? <PersistencePanel database={view.database} advisory={view.system?.temperature_advisory} /> : <section className="panel"><h2>SQLite persistence and history</h2><p className="mt-3 text-sm text-slate-400">History unavailable while the API is disconnected.</p></section>
-  else content = <div className="space-y-5"><SettingsPage data={view} connection={connection} retry={() => void refresh()} onChanged={refresh} role={authUser?.role} />{authUser?.role === 'ADMIN' && <UserManagement />}</div>
+    : <section className="panel"><EmptyState title="AI diagnostics unavailable">{online ? 'Loading model assessment…' : 'The API is disconnected. Reconnect it to inspect model results.'}</EmptyState></section>
+  else if (page === '/network') content = view.graph ? <MachineGraphPanel graph={view.graph} /> : <section className="panel"><EmptyState title="Machine network unavailable">{online ? 'Loading the configured graph…' : 'The API is disconnected. Reconnect it to inspect dependencies.'}</EmptyState></section>
+  else if (page === '/history') content = online ? <PersistencePanel database={view.database} advisory={view.system?.temperature_advisory} /> : <section className="panel"><EmptyState title="Saved history unavailable">The API is disconnected. Reconnect it to inspect saved records.</EmptyState></section>
+  else content = <SettingsPage data={view} connection={connection} retry={() => void refresh()} onChanged={refresh} role={authUser?.role} />
 
-  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls} authUser={authUser} onLogout={onLogout}>
+  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls} authUser={authUser} onLogout={onLogout ? () => { void Promise.resolve(onLogout()).catch(reason => setError(reason instanceof Error ? reason.message : 'Sign out failed. Please try again.')) } : undefined}>
     {online && page !== '/settings' && <div className="mb-4 flex flex-wrap gap-2" aria-label="Reports and exports">
       {page === '/' && <ReportDownload report sessionId={view.system?.session_id} />}
       {page === '/monitoring' && <ReportDownload kind="readings" sessionId={view.system?.session_id} />}

@@ -98,6 +98,7 @@ def test_otp_login_roles_and_revocation(monkeypatch):
     monkeypatch.setattr(settings, "auth_secret", "a" * 48)
     monkeypatch.setattr(settings, "smtp_host", "example.invalid")
     monkeypatch.setattr(settings, "smtp_from_email", "noreply@example.invalid")
+    monkeypatch.setattr(settings, "public_viewer_registration", False)
     delivered = []
     monkeypatch.setattr("app.api.auth.send_otp", lambda email, code: delivered.append((email, code)))
     origin = {"Origin": settings.cors_origins[0]}
@@ -143,3 +144,69 @@ def test_websocket_rejects_unauthenticated(monkeypatch):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect("/api/notifications/ws", headers={"Origin": settings.cors_origins[0]}):
                 pass
+
+
+def test_fresh_backend_launch_revokes_prior_browser_session(monkeypatch):
+    """Refresh and navigation keep a login; restarting the API revokes it."""
+    from app.services.auth import hash_password
+    from starlette.websockets import WebSocketDisconnect
+    import pytest
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "auth_secret", "launch-test-secret-" * 3)
+    monkeypatch.setattr(settings, "smtp_host", "example.invalid")
+    monkeypatch.setattr(settings, "smtp_from_email", "noreply@example.invalid")
+    origin = {"Origin": settings.cors_origins[0]}
+    with TestClient(app) as first:
+        factory = first.app.state.database.factory
+        with factory.begin() as db:
+            db.add(UserRow(user_id=str(uuid4()), full_name="Launch Owner", username="launch-owner",
+                           password_hash=hash_password("A unique launch test passphrase 2026"),
+                           role="ADMIN", auth_method="ADMIN_PASSWORD", email_verified=False,
+                           active=True, created_at=stamp(now()), updated_at=stamp(now())))
+        login = first.post("/api/auth/admin/login", json={"username": "launch-owner",
+                           "password": "A unique launch test passphrase 2026", "remember_me": True}, headers=origin)
+        assert login.status_code == 200
+        assert all("max-age" not in cookie.lower() and "expires=" not in cookie.lower()
+                   for cookie in login.headers.get_list("set-cookie"))
+        token = first.cookies.get("edgegraph_session")
+        assert first.get("/api/auth/me").status_code == 200  # page refresh
+        assert first.get("/api/system/status").status_code == 200  # internal navigation
+        with factory() as db:
+            assert not db.scalar(select(AuthSessionRow).where(AuthSessionRow.token_digest.is_not(None))).revoked
+    with TestClient(app) as relaunched:
+        relaunched.cookies.set("edgegraph_session", token)
+        assert relaunched.get("/api/auth/me").status_code == 401
+        assert relaunched.get("/api/system/status").status_code == 401
+        with pytest.raises(WebSocketDisconnect):
+            with relaunched.websocket_connect("/api/notifications/ws", headers=origin):
+                pass
+        with relaunched.app.state.database.factory() as db:
+            assert db.scalar(select(UserRow).where(UserRow.username == "launch-owner")) is not None
+            assert db.scalar(select(AuthSessionRow)).revoked
+
+
+def test_logout_closes_protected_notification_stream(monkeypatch):
+    from app.services.auth import issue_session
+    from starlette.websockets import WebSocketDisconnect
+    import pytest
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "auth_secret", "stream-test-secret-" * 3)
+    monkeypatch.setattr(settings, "smtp_host", "example.invalid")
+    monkeypatch.setattr(settings, "smtp_from_email", "noreply@example.invalid")
+    with TestClient(app) as client:
+        with client.app.state.database.factory.begin() as db:
+            db.add(UserRow(user_id=str(uuid4()), full_name="Stream Viewer", email="stream@example.invalid",
+                           role="VIEWER", auth_method="EMAIL_OTP", email_verified=True,
+                           active=True, created_at=stamp(now()), updated_at=stamp(now())))
+        with client.app.state.database.factory() as db:
+            user = db.scalar(select(UserRow).where(UserRow.email == "stream@example.invalid"))
+            token = issue_session(db, user)
+        client.cookies.set("edgegraph_session", token)
+        client.cookies.set("edgegraph_csrf", "test-csrf")
+        origin = {"Origin": settings.cors_origins[0]}
+        with client.websocket_connect("/api/notifications/ws", headers=origin) as stream:
+            assert client.post("/api/auth/logout", headers={**origin, "X-CSRF-Token": "test-csrf"}).status_code == 200
+            with pytest.raises(WebSocketDisconnect):
+                stream.receive_json()

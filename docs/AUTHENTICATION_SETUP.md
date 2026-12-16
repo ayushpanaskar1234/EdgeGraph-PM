@@ -1,5 +1,9 @@
 # Authentication setup
 
+## Login page (AUTH-003)
+
+The sign-in page has separate USER LOGIN and ADMIN LOGIN tabs. Email verification uses six digit boxes with paste and keyboard navigation; administrators use username and password with a visibility control. The left panel shows the fixed five-machine demonstration graph and illustrative feature animations. It makes no monitoring-data request before authentication. The layout simplifies on tablets and phones, and animations pause when the tab is hidden or reduced motion is requested. No additional frontend dependency is required.
+
 AUTH-002 has two sign-in methods: verified email OTP creates a read-only VIEWER session; an administrator uses a username and password. Public viewer registration is disabled by default. No admin password is supplied by this repository.
 
 ## Local configuration (Windows PowerShell)
@@ -50,3 +54,7 @@ To create a replacement administrator after loss of access, use `--recover` and 
 5. Deactivate the viewer as admin, then verify its session and notification WebSocket stop working. Test logout and browser refresh.
 
 Automated tests mock SMTP. No real email delivery is claimed. For production, use HTTPS, `EDGEGRAPH_ENVIRONMENT=production`, `AUTH_COOKIE_SECURE=true`, and an exact `EDGEGRAPH_ALLOWED_FRONTEND_ORIGINS` value.
+
+## Fresh-launch sign-in (TASK-021)
+
+Run `./scripts/stop.ps1`, then `./scripts/start.ps1` to start a new backend instance. The new instance revokes previous login sessions and requires a new viewer OTP or administrator password sign-in. A page refresh or normal navigation during the same backend run preserves a valid session. Signing out revokes the current session and closes protected notification delivery. Remember me is no longer offered, and authentication/CSRF cookies have no browser persistence attribute. Some browsers restore session cookies when reopening a saved browser session; backend restart still rejects old tokens. An already running second API worker is unsupported because its startup would revoke the first worker's logins.

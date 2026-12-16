@@ -37,27 +37,58 @@ if (Test-Path $stateFile) {
     Remove-Item -LiteralPath $stateFile
     Write-Host 'Removed stale launcher state; no processes were stopped.'
 }
-foreach ($port in @(8000, 5173)) {
-    $client = [System.Net.Sockets.TcpClient]::new()
-    try {
-        $result = $client.BeginConnect('127.0.0.1', $port, $null, $null)
-        if ($result.AsyncWaitHandle.WaitOne(250) -and $client.Connected) { throw "Port $port is already in use." }
-    } finally { $client.Dispose() }
+function Test-LoopbackPortAvailable([int]$port) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+    try { $listener.Start(); return $true }
+    catch { return $false }
+    finally { $listener.Stop() }
+}
+if (-not (Test-LoopbackPortAvailable 8000)) { throw 'API port 8000 is unavailable. Stop the service using it before starting EdgeGraph-PM.' }
+$frontendPort = @(5173..5180 | Where-Object { Test-LoopbackPortAvailable $_ } | Select-Object -First 1)
+if ($frontendPort.Count -eq 0) { throw 'Frontend ports 5173–5180 are unavailable. Free one of these ports and retry.' }
+$frontendPort = [int]$frontendPort[0]
+# Vite can leave a command lock after an interrupted run. Remove it only when
+# its recorded process has ended or its PID now belongs to another process.
+$viteLockDir = Join-Path $root 'frontend\node_modules\.vite\lock'
+if (Test-Path $viteLockDir) {
+    foreach ($lockFile in Get-ChildItem -LiteralPath $viteLockDir -Filter '*.json' -File) {
+        try { $lock = Get-Content -LiteralPath $lockFile.FullName -Raw | ConvertFrom-Json -ErrorAction Stop }
+        catch { continue }
+        if ($lock.command -ne 'dev' -or $lock.root -ne ($root.Replace('\', '/') + '/frontend')) { continue }
+        if ($null -eq $lock.pid -or $null -eq $lock.startTime) { continue }
+        $lockedProcess = Get-Process -Id $lock.pid -ErrorAction SilentlyContinue
+        $stale = $null -eq $lockedProcess
+        if (-not $stale) {
+            try { $stale = "win32:$($lockedProcess.StartTime.ToUniversalTime().Ticks)" -ne $lock.startTime }
+            catch { continue }
+        }
+        if ($stale) {
+            Remove-Item -LiteralPath $lockFile.FullName
+            Write-Host "Removed stale Vite lock for PID $($lock.pid)."
+        }
+    }
 }
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 $backend = $null
 $frontend = $null
 try {
+    $previousOrigins = $env:EDGEGRAPH_ALLOWED_FRONTEND_ORIGINS
+    $frontendOrigin = "http://127.0.0.1:$frontendPort"
+    $origins = @('http://localhost:5173', 'http://127.0.0.1:5173', $frontendOrigin)
+    if ($previousOrigins) { $origins += $previousOrigins.Split(',') }
+    $env:EDGEGRAPH_ALLOWED_FRONTEND_ORIGINS = ($origins | Select-Object -Unique) -join ','
     $backend = Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8000') -WorkingDirectory (Join-Path $root 'backend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $stateDir 'backend.out.log') -RedirectStandardError (Join-Path $stateDir 'backend.err.log')
+    if ($null -eq $previousOrigins) { Remove-Item Env:EDGEGRAPH_ALLOWED_FRONTEND_ORIGINS -ErrorAction SilentlyContinue }
+    else { $env:EDGEGRAPH_ALLOWED_FRONTEND_ORIGINS = $previousOrigins }
     $node = (Get-Command node).Source
-    $frontend = Start-Process -FilePath $node -ArgumentList @($vite,'--host','127.0.0.1','--port','5173','--strictPort') -WorkingDirectory (Join-Path $root 'frontend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $stateDir 'frontend.out.log') -RedirectStandardError (Join-Path $stateDir 'frontend.err.log')
+    $frontend = Start-Process -FilePath $node -ArgumentList @($vite,'--host','127.0.0.1','--port',"$frontendPort",'--strictPort') -WorkingDirectory (Join-Path $root 'frontend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $stateDir 'frontend.out.log') -RedirectStandardError (Join-Path $stateDir 'frontend.err.log')
     $ready = $false
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
         Start-Sleep -Milliseconds 500
         if ($backend.HasExited -or $frontend.HasExited) { throw 'A service exited during startup. Inspect .run logs.' }
         try {
             $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/health' -TimeoutSec 1
-            $page = Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -TimeoutSec 1 -UseBasicParsing
+            $page = Invoke-WebRequest -Uri "$frontendOrigin/" -TimeoutSec 1 -UseBasicParsing
             if ($health.status -eq 'ok' -and $page.StatusCode -eq 200) { $ready = $true; break }
         } catch { }
     }
@@ -66,7 +97,7 @@ try {
         backend = @{ id = $backend.Id; started = $backend.StartTime.ToUniversalTime().ToString('o') }
         frontend = @{ id = $frontend.Id; started = $frontend.StartTime.ToUniversalTime().ToString('o') }
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $stateFile
-    Write-Host 'EdgeGraph-PM is ready: http://127.0.0.1:5173/'
+    Write-Host "EdgeGraph-PM is ready: $frontendOrigin/"
     Write-Host 'Stop with .\scripts\stop.ps1'
 } catch {
     foreach ($process in @($frontend, $backend)) { if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue } }

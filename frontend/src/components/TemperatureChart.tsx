@@ -1,10 +1,11 @@
 import type { TemperatureAdvisory, TemperatureRecord } from '../types/api'
 import PlotlyChart, { type ChartShape, type ChartTrace } from './PlotlyChart'
 import { useNotificationEvents } from './notifications/NotificationProvider'
+import EmptyState from './ui/EmptyState'
 
 export default function TemperatureChart({ records, advisory, live = false }: { records: TemperatureRecord[]; advisory?: TemperatureAdvisory | null; live?: boolean }) {
   const events = useNotificationEvents()
-  if (records.length < 2) return <p className="text-sm text-slate-400">Waiting for temperature history.</p>
+  if (records.length < 2) return <EmptyState title="Temperature history unavailable">Waiting for at least two readings from the current session.</EmptyState>
   const traces: ChartTrace[] = [{
     x: records.map(r => r.ts_ms / 1000), y: records.map(r => r.temp_c),
     name: 'Temperature', mode: 'lines', type: 'scatter', line: { color: '#fb923c', width: 2 },
@@ -36,5 +37,5 @@ export default function TemperatureChart({ records, advisory, live = false }: { 
     if (['TEMPERATURE_RESOLVED', 'TEMPERATURE_INTERRUPTED'].includes(item.event.event_type) && start != null) { shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: start, x1: item.record!.ts_ms / 1000, y0: 0, y1: 1, fillcolor: '#f59e0b', opacity: 0.1, line: { width: 0 } }); start = null }
   }
   if (start != null) shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: start, x1: records.at(-1)!.ts_ms / 1000, y0: 0, y1: 1, fillcolor: '#f59e0b', opacity: 0.1, line: { width: 0 } })
-  return <PlotlyChart traces={traces} shapes={shapes} xTitle="Source time (s)" yTitle="Temperature (°C)" label="Temperature history from backend" />
+  return <PlotlyChart traces={traces} shapes={shapes} xTitle="Source time (s)" yTitle="Temperature (°C)" label="Temperature history from backend" timeControls />
 }

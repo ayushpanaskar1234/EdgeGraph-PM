@@ -97,16 +97,16 @@ def current_user(db, token: str | None):
     return user
 
 
-def issue_session(db, user: UserRow, remember: bool):
+def issue_session(db, user: UserRow):
     token = secrets.token_urlsafe(48)
-    duration = timedelta(days=7) if remember else timedelta(hours=8)
+    duration = timedelta(hours=8)
     db.add(AuthSessionRow(session_id=str(uuid4()), user_id=user.user_id,
                           token_digest=digest(token), created_at=stamp(now()),
                           expires_at=stamp(now() + duration), last_activity_at=stamp(now()), revoked=False))
     user.last_login_at = stamp(now())
     audit(db, "LOGIN", "SUCCESS", user.user_id)
     db.commit()
-    return token, int(duration.total_seconds())
+    return token
 
 
 ROLE_PERMISSIONS = {

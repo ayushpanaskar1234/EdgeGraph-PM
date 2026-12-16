@@ -26,7 +26,8 @@ it('shows backend FFT metadata and selected axis, and suppresses stale spectra',
   fireEvent.change(screen.getByRole('combobox', { name: 'FFT axis' }), { target: { value: 'z' } })
   expect(screen.getByText('Dominant: 30.00 Hz')).toBeTruthy()
   view.rerender(<FFTChart result={{ state: 'STALE', historical: false, spectrum, reason: 'Vibration data is stale' }} />)
-  expect(screen.getByText(/FFT unavailable: Vibration data is stale/)).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toContain('FFT unavailable')
+  expect(screen.getByRole('status').textContent).toContain('Vibration data is stale')
   expect(screen.queryByRole('img')).toBeNull()
 })
 

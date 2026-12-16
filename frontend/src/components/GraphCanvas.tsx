@@ -2,14 +2,14 @@ import { useEffect, useRef } from 'react'
 import cytoscape from 'cytoscape'
 import type { GraphSnapshot, GraphTraversal } from '../types/api'
 
-interface Props { graph: GraphSnapshot; selected: string; onSelect: (id: string) => void; traversal: GraphTraversal | null; resetViewKey?: number }
+interface Props { graph: GraphSnapshot; selected: string; onSelect: (id: string) => void; traversal: GraphTraversal | null; traversalStep?: number; resetViewKey?: number }
 
 const positions: Record<string, { x: number; y: number }> = {
   M01: { x: 75, y: 170 }, M02: { x: 265, y: 65 }, M03: { x: 265, y: 275 },
   M04: { x: 455, y: 170 }, M05: { x: 650, y: 170 },
 }
 
-export default function GraphCanvas({ graph, selected, onSelect, traversal, resetViewKey = 0 }: Props) {
+export default function GraphCanvas({ graph, selected, onSelect, traversal, traversalStep, resetViewKey = 0 }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<cytoscape.Core | null>(null)
   const selectRef = useRef(onSelect)
@@ -57,16 +57,17 @@ export default function GraphCanvas({ graph, selected, onSelect, traversal, rese
       if (node.dependency_impact_state === 'ANOMALY_SOURCE') element.addClass('source')
       if (node.dependency_impact_state === 'POTENTIALLY_AFFECTED') element.addClass('affected')
       if (node.machine_id === selected) element.addClass('selected')
-      if (traversal?.ordered.includes(node.machine_id)) element.addClass('traversed')
+      if (traversal?.ordered.slice(0, traversalStep ?? traversal.ordered.length).includes(node.machine_id)) element.addClass('traversed')
     }
     const strongest = new Set(graph.impact.affected.flatMap(item => item.strongest_path.slice(1).map((id, index) => `${item.strongest_path[index]}-${id}`)))
     for (const edge of graph.edges) {
       const element = cy.getElementById(`${edge.source}-${edge.target}`)
       element.removeClass('impact traversed')
       if (graph.impact.availability === 'ACTIVE' && strongest.has(element.id())) element.addClass('impact')
-      if (traversal?.tree_edges.some(item => item.source === edge.source && item.target === edge.target)) element.addClass('traversed')
+      const visited = traversal?.ordered.slice(0, traversalStep ?? traversal.ordered.length) ?? []
+      if (visited.includes(edge.source) && visited.includes(edge.target) && traversal?.tree_edges.some(item => item.source === edge.source && item.target === edge.target)) element.addClass('traversed')
     }
-  }, [graph, selected, traversal])
+  }, [graph, selected, traversal, traversalStep])
 
-  return <div className="relative"><div ref={container} role="img" aria-label="Directed machine dependency graph with five machines" className="h-[340px] w-full rounded-xl border border-slate-700 bg-slate-950" /><div className="mt-3 flex gap-2"><button className="rounded border border-slate-600 px-3 py-1 text-sm" onClick={() => instance.current?.zoom({ level: Math.min(3, instance.current.zoom() * 1.2), renderedPosition: { x: 300, y: 170 } })}>Zoom in</button><button className="rounded border border-slate-600 px-3 py-1 text-sm" onClick={() => instance.current?.zoom({ level: Math.max(.3, instance.current.zoom() / 1.2), renderedPosition: { x: 300, y: 170 } })}>Zoom out</button><button className="rounded border border-slate-600 px-3 py-1 text-sm" onClick={() => instance.current?.fit(undefined, 35)}>Fit graph</button></div></div>
+  return <div className="relative"><div ref={container} role="img" aria-label="Directed machine dependency graph with five machines" className="h-[430px] w-full rounded-xl border border-slate-700 bg-slate-950" /><div className="mt-3 flex flex-wrap gap-2"><button className="rounded border border-slate-600 px-3 py-1 text-sm" onClick={() => instance.current?.zoom({ level: Math.min(3, instance.current.zoom() * 1.2), renderedPosition: { x: 300, y: 170 } })}>Zoom in</button><button className="rounded border border-slate-600 px-3 py-1 text-sm" onClick={() => instance.current?.zoom({ level: Math.max(.3, instance.current.zoom() / 1.2), renderedPosition: { x: 300, y: 170 } })}>Zoom out</button><button className="rounded border border-slate-600 px-3 py-1 text-sm" onClick={() => instance.current?.fit(undefined, 35)}>Fit graph</button></div></div>
 }

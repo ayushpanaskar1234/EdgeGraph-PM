@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import type { FFTLatest } from '../types/api'
 import PlotlyChart, { type ChartTrace } from './PlotlyChart'
+import EmptyState from './ui/EmptyState'
 
 export default function FFTChart({ result }: { result: FFTLatest }) {
   const [axis, setAxis] = useState<'x' | 'y' | 'z'>('x')
   const fft = result.spectrum
   if (!fft || result.state === 'INVALID_SAMPLING' || result.state === 'INVALID_DATA' || result.state === 'SCENARIO_TRANSITION' || result.state === 'STALE') {
-    return <p className="text-sm text-amber-200">FFT unavailable: {result.reason ?? result.state.replaceAll('_', ' ').toLowerCase()}.</p>
+    return <EmptyState title="FFT unavailable">{result.reason ?? result.state.replaceAll('_', ' ').toLowerCase()}. Wait for a valid vibration feature window from the current session.</EmptyState>
   }
   const amplitude = axis === 'x' ? fft.amplitude_x_g : axis === 'y' ? fft.amplitude_y_g : fft.amplitude_z_g
   const dominant = axis === 'x' ? fft.dominant_frequency_x_hz : axis === 'y' ? fft.dominant_frequency_y_hz : fft.dominant_frequency_z_hz

@@ -65,7 +65,7 @@ class EmailInput(BaseModel):
 class VerifyInput(BaseModel):
     challenge_id: str = Field(min_length=36, max_length=36)
     code: str = Field(pattern=r"^[0-9]{6}$")
-    remember_me: bool = False
+    remember_me: bool = False  # Accepted for older clients; fresh-launch policy ignores it.
 
 
 class UserInput(BaseModel):
@@ -87,7 +87,7 @@ class UserChange(BaseModel):
 class AdminLoginInput(BaseModel):
     username: str = Field(min_length=3, max_length=80)
     password: str = Field(min_length=1, max_length=1024)
-    remember_me: bool = False
+    remember_me: bool = False  # Accepted for older clients; fresh-launch policy ignores it.
 
 
 class PasswordChangeInput(BaseModel):
@@ -95,11 +95,11 @@ class PasswordChangeInput(BaseModel):
     new_password: str = Field(min_length=15, max_length=1024)
 
 
-def set_session_cookies(response: Response, token: str, age: int):
+def set_session_cookies(response: Response, token: str):
     csrf = secrets.token_urlsafe(32)
     secure = settings.auth_cookie_secure or settings.environment == "production"
-    response.set_cookie(COOKIE, token, max_age=age, httponly=True, secure=secure, samesite="lax", path="/")
-    response.set_cookie(CSRF_COOKIE, csrf, max_age=age, httponly=False, secure=secure, samesite="lax", path="/")
+    response.set_cookie(COOKIE, token, httponly=True, secure=secure, samesite="lax", path="/")
+    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=secure, samesite="lax", path="/")
 
 
 def revoke_presented_session(db, request: Request):
@@ -188,8 +188,8 @@ def verify_otp(payload: VerifyInput, request: Request, response: Response):
             audit(db, "VIEWER_REGISTER", "SUCCESS", user.user_id)
         user.email_verified = True
         revoke_presented_session(db, request)
-        token, age = issue_session(db, user, payload.remember_me)
-        set_session_cookies(response, token, age)
+        token = issue_session(db, user)
+        set_session_cookies(response, token)
         return {"user": public_user(user)}
 
 
@@ -206,8 +206,8 @@ def admin_login(payload: AdminLoginInput, request: Request, response: Response):
             db.commit()
             raise HTTPException(401, "Invalid username or password")
         revoke_presented_session(db, request)
-        token, age = issue_session(db, user, payload.remember_me)
-        set_session_cookies(response, token, age)
+        token = issue_session(db, user)
+        set_session_cookies(response, token)
         audit(db, "ADMIN_LOGIN", "SUCCESS", user.user_id)
         db.commit()
         return {"user": public_user(user)}

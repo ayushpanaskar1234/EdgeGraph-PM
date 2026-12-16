@@ -4,6 +4,7 @@ import asyncio
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import update
 from app.api.auth import router as auth_router
 from app.services.auth import COOKIE, CSRF_COOKIE, ROLE_PERMISSIONS, audit, current_user, permission
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,6 +32,7 @@ from app.machine_learning.model_store import ModelStore, PhysicalModelStore
 from app.graph.engine import DependencyGraph
 from app.services.graph_analysis import GraphAnalysisService
 from app.database.runtime import DatabaseRuntime
+from app.models.database import AuthSessionRow
 from app.schemas.machine_learning import EvaluationState
 
 
@@ -42,6 +44,13 @@ async def lifespan(application: FastAPI):
         raise RuntimeError("Production requires authentication and HTTPS secure cookies")
     graph = DependencyGraph()
     application.state.database = DatabaseRuntime(settings, graph)
+    if settings.auth_enabled:
+        if application.state.database.factory is None:
+            raise RuntimeError("Authentication database unavailable at startup")
+        # Each backend launch starts a new authenticated session generation.
+        # Existing account, audit and monitoring rows remain untouched.
+        with application.state.database.factory.begin() as db:
+            db.execute(update(AuthSessionRow).where(AuthSessionRow.revoked.is_(False)).values(revoked=True))
     writer = application.state.database.writer
     application.state.acquisition = AcquisitionManager(settings, writer)
     application.state.model_store = ModelStore(settings)
