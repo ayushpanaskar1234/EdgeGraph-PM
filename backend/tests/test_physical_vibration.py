@@ -183,4 +183,4 @@ def test_source_selection_never_falls_back_to_synthetic_for_physical_data():
     absent = select_model_status("LIVE_HARDWARE", synthetic, {**physical, "available": False, "reason": "Missing"}, "STEADY_RUNNING", False)
     assert absent["reason"] == "Missing"
     replay = select_model_status("REPLAYED", synthetic, physical, "UNKNOWN", False)
-    assert replay["active_model"] is None and replay["reason"] == "REPLAYED is unsupported"
+    assert replay["active_model"] is None and "separate" in replay["reason"]

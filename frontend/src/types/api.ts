@@ -321,3 +321,18 @@ export interface StoredInferencePage { session_id: string; source: DataSource; h
 export interface StoredAlertPage { limit: number; offset: number; total: number; historical: true; events: AnomalyEvent[] }
 export interface StoredImpact { snapshot_id: string; event_id: string; session_id: string; source_machine_id: string; source: DataSource; graph_version: string; evaluated_at: string; impact_state: string; payload: { affected: ImpactEntry[]; reason: string | null; historical: boolean }; historical: true }
 export interface StoredImpactHistory { event_id: string; historical: true; snapshots: StoredImpact[] }
+
+export type OperatingStateFilter = 'ALL' | 'MOTOR_OFF' | 'STARTUP' | 'STEADY_RUNNING' | 'SHUTDOWN' | 'MANUAL_TEST' | 'UNKNOWN'
+export interface HistoricalStats { count: number; min: number | null; max: number | null; mean: number | null; median: number | null; std_dev: number | null; unit?: string }
+export interface ComparisonSession {
+  session_id: string; machine_id: string; source: DataSource; started_at: string; ended_at: string | null; duration_s: number | null; status: string
+  vibration_count: number; temperature_count: number; effective_sampling_hz: number | null
+  valid_windows: number; invalid_windows: number; transition_crossing_windows: number; feature_schemas: number[]
+  annotations: { state: string; effective_ts_ms: number; annotated_at_utc: string }[]; annotations_missing: boolean
+  calibration_status: string | null; temperature_sensor: string | null; sensor_config: Record<string, unknown> | null; mounting_description: string | null
+  temperature: { statistics: HistoricalStats; series: { relative_s: number; temperature_c: number }[]; downsampled: boolean; sample_stride: number; warning_count: number | null; recovery_count: number | null; interrupted_count: number | null; measured_warning_duration_s: number | null }
+  features: Record<string, HistoricalStats>
+  inference: { availability: string; normal_count: number; anomaly_count: number; offline_count: number; models: { model_id: string; model_version: string; feature_contract: string; provenance: string }[]; decision_scores: HistoricalStats | null }
+  alerts: { available_for_state_filter: boolean; confirmed_anomalies: number | null; measured_recoveries: number | null; interrupted_anomalies: number | null; sensor_disconnections: number | null; acknowledged: number | null; impact_snapshot_count: number | null; affected: { machine_id: string; max_impact_index: number }[] }
+}
+export interface HistoricalComparison { baseline_id: string; operating_state: OperatingStateFilter; sessions: ComparisonSession[]; compatibility: { temperature: boolean; vibration: boolean; scores: boolean }; compatibility_by_session: Record<string, { temperature: boolean; vibration: boolean; scores: boolean }>; warnings: string[]; limitations: string[]; deltas: Record<string, Record<string, { absolute: number | null; percent: number | null }>> }

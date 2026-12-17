@@ -1,4 +1,4 @@
-import type { AlertsResponse, AnomalyHistory, AnomalyLatest, DatabaseStatus, FFTLatest, FeatureLatest, GraphMachineDetail, GraphSnapshot, GraphTraversal, HardwareStatus, HealthResponse, LatestResponse, LiveNotification, ModelMetadataResponse, ModelStatus, ModelSelection, HistoricalPhysicalAssessment, ProcessingStatus, Scenario, SensorHistory, SerialPortList, SessionDetail, SessionPage, SimulationStatus, StoredAlertPage, StoredFeaturePage, StoredImpactHistory, StoredInferencePage, StoredReadingPage, SystemStatus, TemperatureRecord, VibrationRecord, DataSource } from '../types/api'
+import type { AlertsResponse, AnomalyHistory, AnomalyLatest, DatabaseStatus, FFTLatest, FeatureLatest, GraphMachineDetail, GraphSnapshot, GraphTraversal, HardwareStatus, HealthResponse, LatestResponse, LiveNotification, ModelMetadataResponse, ModelStatus, ModelSelection, HistoricalPhysicalAssessment, HistoricalComparison, OperatingStateFilter, ProcessingStatus, Scenario, SensorHistory, SerialPortList, SessionDetail, SessionPage, SimulationStatus, StoredAlertPage, StoredFeaturePage, StoredImpactHistory, StoredInferencePage, StoredReadingPage, SystemStatus, TemperatureRecord, VibrationRecord, DataSource } from '../types/api'
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 export const csrfToken = () => typeof document === 'undefined' ? '' : document.cookie.split('; ').find(item => item.startsWith('edgegraph_csrf='))?.split('=')[1] ?? ''
@@ -40,6 +40,28 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getSystemStatus = () => apiRequest<SystemStatus>('/api/system/status')
+export const changeAdminPassword = (current_password: string, new_password: string) => apiRequest<unknown>('/api/auth/admin/change-password', { method: 'POST', body: JSON.stringify({ current_password, new_password }) })
+export interface ReplayStatus {
+  source: 'REPLAYED' | null; original_session_id: string | null; playback_id: string | null
+  original_source: DataSource | null; state: 'STOPPED' | 'READY' | 'PLAYING' | 'PAUSED' | 'ENDED' | 'ERROR'
+  reason: string | null; speed: number; position_ms: number; elapsed_ms: number; duration_ms: number
+  recorded_operating_state: string; delivered_readings: number; analysis_state: string
+  feature: FeatureLatest['window']; fft: FFTLatest['spectrum']
+  assessment: { state: string; reason?: string | null; classification?: string; decision_score?: number; model_id?: string; confirmed?: boolean } | null
+  impact: { machine_id: string; dependency_impact_index: number; strongest_path: string[] }[]
+  vibration: VibrationRecord[]; temperature: TemperatureRecord[]
+}
+export interface ReplayDetail {
+  session_id: string; original_source: DataSource; machine_id: string; started_at: string; ended_at: string | null
+  duration_ms: number; first_ts_ms: number; last_ts_ms: number; vibration_count: number; temperature_count: number
+  sampling_configuration: Record<string, unknown>; calibration_status: string; temperature_sensor: string | null
+  candidate_normal: boolean | null; model: string; annotations: { state: string; effective_ts_ms: number; note: string | null }[]
+}
+export const getReplayStatus = () => apiRequest<ReplayStatus>('/api/replay/status')
+export const getReplaySessions = (query = '') => apiRequest<{ sessions: { session_id: string; source: string; started_at: string }[] }>(`/api/replay/sessions?q=${encodeURIComponent(query)}`)
+export const getReplayDetail = (id: string) => apiRequest<ReplayDetail>(`/api/replay/sessions/${encodeURIComponent(id)}`)
+export const selectReplay = (session_id: string) => apiRequest<ReplayStatus>('/api/replay/select', { method: 'POST', body: JSON.stringify({ session_id }) })
+export const commandReplay = (action: string, position_ms?: number, speed?: number) => apiRequest<ReplayStatus>('/api/replay/command', { method: 'POST', body: JSON.stringify({ action, position_ms, speed }) })
 export const getLiveNotifications = (after?: string) => apiRequest<{ events: LiveNotification[]; cursor: string | null }>(`/api/notifications/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
 export const getNotificationHistory = (params: URLSearchParams) => apiRequest<{ total: number; events: LiveNotification[] }>(`/api/notifications/history?${params}`)
 export interface PhysicalTemperatureConfig { enabled: boolean; warning_threshold_c: number | null; clear_threshold_c: number | null; provenance: string }
@@ -105,6 +127,13 @@ export const getGraphMachine = (machineId: string) => apiRequest<GraphMachineDet
 export const getGraphTraversal = (start: string, algorithm: 'BFS' | 'DFS') => apiRequest<GraphTraversal>(`/api/graph/traversal?start_machine_id=${encodeURIComponent(start)}&algorithm=${algorithm}`)
 export const getDatabaseStatus = () => apiRequest<DatabaseStatus>('/api/database/status')
 export const getStoredSessions = (offset = 0, source?: DataSource | '', status?: string) => apiRequest<SessionPage>(`/api/history/sessions?limit=20&offset=${offset}${source ? `&source=${source}` : ''}${status ? `&status=${status}` : ''}`)
+export function comparisonPath(ids: string[], baseline: string, state: OperatingStateFilter, csv = false) {
+  const params = new URLSearchParams({ baseline_id: baseline, operating_state: state })
+  ids.forEach(id => params.append('session_id', id))
+  return `/api/analytics/compare${csv ? '.csv' : ''}?${params}`
+}
+export const getHistoricalComparison = (ids: string[], baseline: string, state: OperatingStateFilter) =>
+  apiRequest<HistoricalComparison>(comparisonPath(ids, baseline, state))
 export const getStoredSession = (id: string) => apiRequest<SessionDetail>(`/api/history/sessions/${encodeURIComponent(id)}`)
 export const getStoredReadings = <T>(id: string, type: 'vibration' | 'temperature', limit = 200, offset = 0) => apiRequest<StoredReadingPage<T>>(`/api/history/sessions/${encodeURIComponent(id)}/readings?record_type=${type}&limit=${limit}&offset=${offset}`)
 export const getStoredFeatures = (id: string, offset = 0) => apiRequest<StoredFeaturePage>(`/api/history/sessions/${encodeURIComponent(id)}/features?limit=100&offset=${offset}`)

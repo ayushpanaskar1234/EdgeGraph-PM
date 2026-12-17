@@ -1,28 +1,31 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { API_BASE_URL, changeScenario, getAlerts, getAnomalyHistory, getDatabaseStatus, getGraph, getHardwareStatus, getHealth, getLatest, getLatestAnomaly, getLatestFFT, getLatestFeatures, getModelMetadata, getModelStatus, getModelSelection, getProcessingStatus, getSimulationStatus, getSystemStatus, getTemperatureHistory, getVibrationHistory, startSimulation, stopSimulation } from '../services/api'
+import { API_BASE_URL, changeScenario, getAlerts, getAnomalyHistory, getDatabaseStatus, getGraph, getHardwareStatus, getHealth, getLatest, getLatestAnomaly, getLatestFFT, getLatestFeatures, getModelMetadata, getModelStatus, getModelSelection, getProcessingStatus, getReplayStatus, getSimulationStatus, getSystemStatus, getTemperatureHistory, getVibrationHistory, startSimulation, stopSimulation, type ReplayStatus } from '../services/api'
 import type { AnomalyHistory, ModelMetadataResponse, Scenario, SimulationStatus } from '../types/api'
 import AppShell, { pageForPath, type PagePath } from '../components/layout/AppShell'
 import { NotificationProvider } from '../components/notifications/NotificationProvider'
 import ReportDownload from '../components/ReportDownload'
 import EmptyState from '../components/ui/EmptyState'
+import HistoricalReplay from '../components/HistoricalReplay'
+import { readPreferences } from '../services/preferences'
 import { LiveMonitoringPage, OverviewPage, SettingsPage, SignalAnalysisPage, TemperatureAdvisoryPanel, type WorkspaceData } from './WorkspacePages'
 
 const AIMonitoringPanel = lazy(() => import('../components/AIMonitoringPanel'))
 const PhysicalInferencePanel = lazy(() => import('../components/PhysicalInferencePanel'))
 const MachineGraphPanel = lazy(() => import('../components/MachineGraphPanel'))
-const PersistencePanel = lazy(() => import('../components/PersistencePanel'))
+const HistoryWorkspace = lazy(() => import('../components/HistoryWorkspace'))
 
 type Connection = 'checking' | 'connected' | 'disconnected'
-type Snapshot = WorkspaceData & { metadata: ModelMetadataResponse | null; anomalyHistory: AnomalyHistory | null }
-const blank = (): Snapshot => ({ health: null, system: null, latest: null, processing: null, features: null, fft: null, vibrationHistory: null, temperatureHistory: null, model: null, modelSelection: null, metadata: null, anomaly: null, anomalyHistory: null, alerts: null, graph: null, database: null, simulation: null, hardware: null })
+type Snapshot = WorkspaceData & { metadata: ModelMetadataResponse | null; anomalyHistory: AnomalyHistory | null; replay: ReplayStatus | null }
+const blank = (): Snapshot => ({ health: null, system: null, latest: null, processing: null, features: null, fft: null, vibrationHistory: null, temperatureHistory: null, model: null, modelSelection: null, metadata: null, anomaly: null, anomalyHistory: null, alerts: null, graph: null, database: null, simulation: null, hardware: null, replay: null })
 const scenarios: { value: Scenario; label: string }[] = [
   { value: 'NORMAL', label: 'Normal' },
   { value: 'ABNORMAL_VIBRATION', label: 'Abnormal Vibration' },
   { value: 'ELEVATED_TEMPERATURE', label: 'Elevated Temperature' },
 ]
 
-export default function Dashboard({ authUser, onLogout }: { authUser?: { full_name: string; email: string; role: string }; onLogout?: () => void | Promise<void> }) {
+export default function Dashboard({ authUser, onLogout }: { authUser?: { user_id?: string; full_name: string; username?: string | null; email: string; role: string; active?: boolean; last_login_at?: string | null }; onLogout?: () => void | Promise<void> }) {
   const [page, setPage] = useState<PagePath>(() => pageForPath(window.location.pathname))
+  useEffect(() => { if (window.location.pathname === '/' && authUser?.user_id) { const preferred = readPreferences(authUser.user_id).landingPage; if (preferred !== '/') { window.history.replaceState(null, '', preferred); setPage(preferred) } } }, [authUser?.user_id])
   const [connection, setConnection] = useState<Connection>('checking')
   const [data, setData] = useState<Snapshot>(blank)
   const [scenarioChoice, setScenarioChoice] = useState<Scenario>('NORMAL')
@@ -49,9 +52,9 @@ export default function Dashboard({ authUser, onLogout }: { authUser?: { full_na
     if (polling.current === requestRevision) return
     polling.current = requestRevision
     try {
-      const [health, system, latest, processing, features, model, modelSelection, anomaly, database] = await Promise.all([
+      const [health, system, latest, processing, features, model, modelSelection, anomaly, database, replay] = await Promise.all([
         getHealth(), getSystemStatus(), getLatest(), getProcessingStatus(), getLatestFeatures(),
-        getModelStatus(), getModelSelection(), getLatestAnomaly(), getDatabaseStatus().catch(() => null),
+        getModelStatus(), getModelSelection(), getLatestAnomaly(), getDatabaseStatus().catch(() => null), getReplayStatus().catch(() => null),
       ])
       const sameSession = latest.session_id === system.session_id
       const scopedLatest = sameSession ? latest : null
@@ -84,7 +87,7 @@ export default function Dashboard({ authUser, onLogout }: { authUser?: { full_na
       }
       if (!active.current || requestRevision !== revision.current) return
       setData(previous => ({ ...(previous.system?.session_id === system.session_id ? previous : blank()), health, system,
-        latest: scopedLatest, processing, features: scopedFeatures, model, modelSelection, anomaly: scopedAnomaly, database, ...extra }))
+        latest: scopedLatest, processing, features: scopedFeatures, model, modelSelection, anomaly: scopedAnomaly, database, replay, ...extra }))
       setConnection('connected')
       setError(null)
       if (!pendingRef.current) setScenarioChoice(system.scenario)
@@ -127,25 +130,27 @@ export default function Dashboard({ authUser, onLogout }: { authUser?: { full_na
   const running = view.system?.acquisition_status === 'RUNNING'
   const simulationRunning = view.system?.simulation_status === 'RUNNING'
   const hardwareRunning = view.system?.active_data_source === 'LIVE_HARDWARE'
+  const replayActive = view.replay?.state === 'PLAYING' || view.replay?.state === 'PAUSED'
   const controls = <section className="control-bar" aria-label="Simulation controls"><span className="control-label">SIMULATION CONTROLS</span>
     <label className="text-xs text-slate-300">Scenario <select aria-label="Scenario" value={scenarioChoice} disabled={!online || pending || hardwareRunning || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onChange={event => void act(() => changeScenario(event.target.value as Scenario))}>{scenarios.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <button disabled={!online || pending || running || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onClick={() => void act(() => startSimulation(scenarioChoice))} className="btn-primary">Start Simulation</button>
+    <button disabled={!online || pending || running || replayActive || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onClick={() => void act(() => startSimulation(scenarioChoice))} className="btn-primary">Start Simulation</button>
     <button disabled={!online || pending || !simulationRunning || !['ADMIN'].includes(authUser?.role ?? 'ADMIN')} onClick={() => void act(stopSimulation)} className="btn-secondary">Stop Simulation</button>
     <span className="control-meta">{view.system?.active_data_source ?? 'NO ACTIVE SOURCE'} · {running ? 'RUNNING' : online ? 'STOPPED' : 'UNAVAILABLE'} · Session {view.system?.session_id?.slice(0, 8) ?? 'none'} · Accepted {view.system?.accepted_count ?? '—'} · Rejected {view.system?.rejected_count ?? '—'}</span>
   </section>
 
   let content
-  if (page === '/') content = <OverviewPage data={view} navigate={navigate} role={authUser?.role ?? 'ADMIN'} />
+  if (replayActive && page !== '/history' && page !== '/settings') content = <HistoricalReplay role={authUser?.role ?? 'VIEWER'} status={view.replay} changed={() => void refresh()} />
+  else if (page === '/') content = <OverviewPage data={view} navigate={navigate} role={authUser?.role ?? 'ADMIN'} />
   else if (page === '/monitoring') content = <LiveMonitoringPage data={view} />
   else if (page === '/signal-analysis') content = <SignalAnalysisPage data={view} />
   else if (page === '/diagnostics') content = view.model && view.metadata && view.anomaly && view.anomalyHistory && view.alerts
     ? <div className="space-y-5"><PhysicalInferencePanel selection={view.modelSelection} hardware={view.hardware} anomaly={view.anomaly} onChanged={refresh} role={authUser?.role} /><TemperatureAdvisoryPanel advisory={view.system?.temperature_advisory} /><AIMonitoringPanel model={view.model} metadata={view.metadata} anomaly={view.anomaly} history={view.anomalyHistory} alerts={view.alerts} /></div>
     : <section className="panel"><EmptyState title="AI diagnostics unavailable">{online ? 'Loading model assessment…' : 'The API is disconnected. Reconnect it to inspect model results.'}</EmptyState></section>
   else if (page === '/network') content = view.graph ? <MachineGraphPanel graph={view.graph} /> : <section className="panel"><EmptyState title="Machine network unavailable">{online ? 'Loading the configured graph…' : 'The API is disconnected. Reconnect it to inspect dependencies.'}</EmptyState></section>
-  else if (page === '/history') content = online ? <PersistencePanel database={view.database} advisory={view.system?.temperature_advisory} /> : <section className="panel"><EmptyState title="Saved history unavailable">The API is disconnected. Reconnect it to inspect saved records.</EmptyState></section>
+  else if (page === '/history') content = online ? <HistoryWorkspace database={view.database} advisory={view.system?.temperature_advisory} replay={view.replay} role={authUser?.role} onReplayChanged={() => void refresh()} /> : <section className="panel"><EmptyState title="Saved history unavailable">The API is disconnected. Reconnect it to inspect saved records.</EmptyState></section>
   else content = <SettingsPage data={view} connection={connection} retry={() => void refresh()} onChanged={refresh} role={authUser?.role} />
 
-  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls} authUser={authUser} onLogout={onLogout ? () => { void Promise.resolve(onLogout()).catch(reason => setError(reason instanceof Error ? reason.message : 'Sign out failed. Please try again.')) } : undefined}>
+  return <NotificationProvider sessionId={view.system?.acquisition_status === 'RUNNING' ? view.system.session_id : null} userId={authUser?.user_id}><AppShell page={page} navigate={navigate} connection={connection} system={view.system} model={view.model} database={view.database} version={view.health?.version ?? null} controls={controls} replayActive={replayActive} authUser={authUser} onLogout={onLogout ? () => { void Promise.resolve(onLogout()).catch(reason => setError(reason instanceof Error ? reason.message : 'Sign out failed. Please try again.')) } : undefined}>
     {online && page !== '/settings' && <div className="mb-4 flex flex-wrap gap-2" aria-label="Reports and exports">
       {page === '/' && <ReportDownload report sessionId={view.system?.session_id} />}
       {page === '/monitoring' && <ReportDownload kind="readings" sessionId={view.system?.session_id} />}

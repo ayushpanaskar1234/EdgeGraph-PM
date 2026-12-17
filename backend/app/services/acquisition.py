@@ -33,11 +33,12 @@ class AcquisitionManager:
         self.session_id: str | None = None
         self._lock = asyncio.Lock()
         self._stored_active_session: str | None = None
+        self.replay = None
 
     async def select_source(self, source: DataSource) -> SimulationStatus:
-        if source == DataSource.REPLAYED:
-            raise ValueError(f"{source.value} is not implemented")
         async with self._lock:
+            if self.replay and self.replay.state in ("PLAYING", "PAUSED") and source != DataSource.REPLAYED:
+                raise RuntimeError("Stop historical replay before selecting another source")
             if self.running and source != self.active_source:
                 raise RuntimeError("Stop the active acquisition before selecting another source")
             self.selected_source = source
@@ -49,7 +50,10 @@ class AcquisitionManager:
 
     @property
     def active_source(self) -> DataSource | None:
-        return DataSource.SIMULATED if self.simulation.running else DataSource.LIVE_HARDWARE if self.hardware.running else None
+        return DataSource.SIMULATED if self.simulation.running else DataSource.LIVE_HARDWARE if self.hardware.running else DataSource.REPLAYED if self._replay_active() else None
+
+    def _replay_active(self) -> bool:
+        return self.replay is not None and self.replay.state in ("PLAYING", "PAUSED")
 
     def _start_stored_session(self, session_id: str, source: DataSource, scenario: Scenario | None = None) -> None:
         if self.writer and self.writer.submit("session_start", {"session_id": session_id, "machine_id": "M01",
@@ -67,6 +71,8 @@ class AcquisitionManager:
 
     async def start(self, scenario: Scenario) -> SimulationStatus:
         async with self._lock:
+            if self.replay and self.replay.state in ("PLAYING", "PAUSED"):
+                raise RuntimeError("Stop historical replay before starting simulation")
             if self.hardware.running or (self.hardware.thread is not None and self.hardware.thread.is_alive()):
                 raise RuntimeError("Disconnect hardware before starting simulation")
             if self.simulation.running:
@@ -99,6 +105,8 @@ class AcquisitionManager:
 
     async def connect_hardware(self, port: str, baud_rate: int) -> HardwareStatus:
         async with self._lock:
+            if self.replay and self.replay.state in ("PLAYING", "PAUSED"):
+                raise RuntimeError("Stop historical replay before connecting hardware")
             if self.simulation.running:
                 raise RuntimeError("Stop simulation before connecting hardware")
             if self.hardware.running:
@@ -199,6 +207,17 @@ class AcquisitionManager:
         return "RUNNING" if self.running else "ERROR" if self.simulation.error or self.hardware.connection_state == "ERROR" else "STOPPED"
 
     def system_status(self) -> SystemStatus:
+        if self._replay_active():
+            vibration = self.replay.latest_record("vibration")
+            temperature = self.replay.latest_record("temperature")
+            return SystemStatus(selected_source=DataSource.REPLAYED, active_data_source=DataSource.REPLAYED,
+                acquisition_status="RUNNING", simulation_status="STOPPED", scenario=self.simulation.scenario,
+                session_id=self.replay.playback_id, accepted_count=self.replay.delivered, rejected_count=0,
+                latest_vibration_at=vibration.host_received_at.isoformat() if vibration else None,
+                latest_temperature_at=temperature.host_received_at.isoformat() if temperature else None,
+                vibration_freshness="FRESH" if vibration and self.replay.state == "PLAYING" else "STALE" if vibration else "NO_DATA",
+                temperature_freshness="FRESH" if temperature and self.replay.state == "PLAYING" else "STALE" if temperature else "NO_DATA",
+                hardware_status=self.hardware_status().connection_state, error=self.replay.reason)
         vibration = self.ingestion.latest(self.session_id, "vibration")
         temperature = self.ingestion.latest(self.session_id, "temperature")
         state = self._acquisition_state()
@@ -220,6 +239,14 @@ class AcquisitionManager:
         )
 
     def latest(self) -> LatestResponse:
+        if self._replay_active():
+            vibration = self.replay.latest_record("vibration")
+            temperature = self.replay.latest_record("temperature")
+            return LatestResponse(session_id=self.replay.playback_id, source=DataSource.REPLAYED,
+                vibration=vibration, temperature=temperature, acquisition_status="RUNNING",
+                vibration_freshness="FRESH" if vibration and self.replay.state == "PLAYING" else "STALE" if vibration else "NO_DATA",
+                temperature_freshness="FRESH" if temperature and self.replay.state == "PLAYING" else "STALE" if temperature else "NO_DATA",
+                scenario=None)
         state = self._acquisition_state()
         return LatestResponse(
             session_id=self.session_id,
@@ -233,6 +260,9 @@ class AcquisitionManager:
         )
 
     def history(self, record_type: str, limit: int, session_id: str | None) -> HistoryResponse:
+        if self._replay_active() and (session_id is None or session_id == self.replay.playback_id):
+            return HistoryResponse(session_id=self.replay.playback_id, source=DataSource.REPLAYED,
+                record_type=record_type, limit=limit, records=self.replay.history_records(record_type, limit))
         target = session_id or self.session_id
         return HistoryResponse(
             session_id=target,

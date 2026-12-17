@@ -29,12 +29,13 @@ function activeEvents(events: LiveNotification[]): LiveNotification[] {
   return [...active.values()]
 }
 
-export function NotificationProvider({ children, sessionId }: { children: ReactNode; sessionId: string | null }) {
+export function NotificationProvider({ children, sessionId, userId }: { children: ReactNode; sessionId: string | null; userId?: string }) {
+  const key = (suffix: string) => `edgegraph.notifications.${suffix}${userId ? `.${userId}` : ''}`
   const [events, setEvents] = useState<LiveNotification[]>([])
   const [toasts, setToasts] = useState<LiveNotification[]>([])
-  const [read, setRead] = useState<string[]>(() => readStored('edgegraph.notifications.read', []))
-  const [ack, setAck] = useState<string[]>(() => readStored('edgegraph.notifications.ack', []))
-  const [preferences, setPreferences] = useState<Preferences>(() => readStored('edgegraph.notifications.preferences', defaults))
+  const [read, setRead] = useState<string[]>(() => readStored(key('read'), []))
+  const [ack, setAck] = useState<string[]>(() => readStored(key('ack'), []))
+  const [preferences, setPreferences] = useState<Preferences>(() => readStored(key('preferences'), defaults))
   const [permission, setPermission] = useState(() => typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
   const seen = useRef(new Set<string>())
   const cursor = useRef<string | undefined>(undefined)
@@ -42,10 +43,10 @@ export function NotificationProvider({ children, sessionId }: { children: ReactN
   const prefsRef = useRef(preferences)
   const sessionRef = useRef(sessionId)
   const audio = useRef<AudioContext | null>(null)
-  useEffect(() => { prefsRef.current = preferences; localStorage.setItem('edgegraph.notifications.preferences', JSON.stringify(preferences)) }, [preferences])
+  useEffect(() => { prefsRef.current = preferences; localStorage.setItem(key('preferences'), JSON.stringify(preferences)) }, [preferences, userId])
   useEffect(() => { sessionRef.current = sessionId }, [sessionId])
-  useEffect(() => { localStorage.setItem('edgegraph.notifications.read', JSON.stringify(read)) }, [read])
-  useEffect(() => { localStorage.setItem('edgegraph.notifications.ack', JSON.stringify(ack)) }, [ack])
+  useEffect(() => { localStorage.setItem(key('read'), JSON.stringify(read)) }, [read, userId])
+  useEffect(() => { localStorage.setItem(key('ack'), JSON.stringify(ack)) }, [ack, userId])
   const play = (frequency: number) => {
     try {
       const context = audio.current ?? new AudioContext()

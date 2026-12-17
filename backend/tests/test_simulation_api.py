@@ -56,7 +56,7 @@ def test_invalid_requests_history_bounds_and_source_selection() -> None:
         assert selected.status_code == 200
         assert selected.json()["running"] is False
         assert client.get("/api/system/status").json()["active_data_source"] is None
-        assert client.post("/api/data-source/select", json={"source": "REPLAYED"}).status_code == 501
+        assert client.post("/api/data-source/select", json={"source": "REPLAYED"}).json()["selected_source"] == "REPLAYED"
         assert client.get("/api/machines/M99/latest").status_code == 404
         assert client.get("/api/machines/M01/history", params={"type": "vibration", "limit": 501}).status_code == 422
         assert client.get("/api/machines/M01/history", params={"type": "unknown"}).status_code == 422

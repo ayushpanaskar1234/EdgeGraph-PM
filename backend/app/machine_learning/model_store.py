@@ -179,7 +179,7 @@ def select_model_status(source: str | None, synthetic: dict, physical: dict,
         if not physical["available"]:
             reason = physical["reason"]
     else:
-        active, reason = None, "REPLAYED is unsupported" if source == "REPLAYED" else "No active source"
+        active, reason = None, "Replay model assessment is separate; see /api/replay/status" if source == "REPLAYED" else "No active source"
     return {"source": source, "active_model": active, "synthetic_model": synthetic,
             "experimental_physical_model": physical, "operating_state": operating_state,
             "current_inference_eligible": (source == "SIMULATED" and synthetic["available"] or

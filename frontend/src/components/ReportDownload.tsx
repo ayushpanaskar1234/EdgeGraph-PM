@@ -17,6 +17,7 @@ export default function ReportDownload({ kind, report = false, sessionId }: { ki
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (sessionId) setSelected(sessionId) }, [sessionId])
   useEffect(() => {
     if (!open) return
@@ -67,8 +68,8 @@ export default function ReportDownload({ kind, report = false, sessionId }: { ki
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Download failed') }
     finally { setBusy(false) }
   }
-  return <><button type="button" className="btn-secondary" onClick={show}>{report ? 'Generate Condition Report' : labels[kind!]}</button>
-    <dialog ref={dialog} onClose={() => setOpen(false)} className="modal-dialog text-slate-100" aria-label="Report and export configuration">
+  return <><button ref={trigger} type="button" className="btn-secondary" onClick={show}>{report ? 'Generate Condition Report' : labels[kind!]}</button>
+    <dialog ref={dialog} onClose={() => { setOpen(false); trigger.current?.focus() }} className="modal-dialog text-slate-100" aria-label="Report and export configuration">
       <h2 className="text-lg font-semibold">Report and export configuration</h2>
       <p className="mt-1 text-sm text-slate-400">Downloads use saved session records. No current sensor settings are substituted for historical values.</p>
       <div className="mt-4 grid gap-3"><label>Data source<select className="mt-1 block w-full" value={source} onChange={event => { setSource(event.target.value as DataSource | ''); setSelected('') }}><option value="">All sources</option><option value="SIMULATED">SIMULATED</option><option value="LIVE_HARDWARE">LIVE_HARDWARE</option></select></label>

@@ -13,6 +13,8 @@ from app.api.health import router as health_router
 from app.api.hardware import router as hardware_router
 from app.api.history import router as history_router
 from app.api.reports import router as reports_router
+from app.api.analytics import router as analytics_router
+from app.api.replay import router as replay_router
 from app.api.graph import router as graph_router
 from app.api.machine_learning import router as machine_learning_router
 from app.api.notifications import router as notifications_router
@@ -28,6 +30,7 @@ from app.services.anomaly_detection import AnomalyDetectionService
 from app.services.physical_live_gate import PhysicalLiveGate
 from app.services.temperature_advisory import TemperatureAdvisoryService
 from app.services.live_alerts import LiveAlertService
+from app.services.replay import ReplayService
 from app.machine_learning.model_store import ModelStore, PhysicalModelStore
 from app.graph.engine import DependencyGraph
 from app.services.graph_analysis import GraphAnalysisService
@@ -62,6 +65,9 @@ async def lifespan(application: FastAPI):
     application.state.temperature_advisory = TemperatureAdvisoryService(application.state.acquisition, settings)
     application.state.processing = ProcessingService(application.state.acquisition, settings, application.state.anomaly, writer)
     application.state.graph_analysis = GraphAnalysisService(graph, application.state.anomaly, application.state.processing)
+    application.state.replay = ReplayService(application.state.acquisition, application.state.database.factory,
+        settings, application.state.model_store, application.state.physical_model_store, graph)
+    application.state.acquisition.replay = application.state.replay
     application.state.live_alerts = LiveAlertService(application.state.acquisition,
         application.state.temperature_advisory, application.state.anomaly, graph, writer)
     application.state.processing.start()
@@ -79,6 +85,7 @@ async def lifespan(application: FastAPI):
         except asyncio.CancelledError:
             pass
         await application.state.acquisition.shutdown()
+        await application.state.replay.shutdown()
         application.state.anomaly.unavailable(EvaluationState.NOT_EVALUATED, "Acquisition stopped")
         await application.state.processing.shutdown()
         application.state.database.shutdown()
@@ -143,6 +150,8 @@ app.include_router(notifications_router)
 app.include_router(graph_router)
 app.include_router(history_router)
 app.include_router(reports_router)
+app.include_router(analytics_router)
+app.include_router(replay_router)
 
 
 @app.get("/")

@@ -1,4 +1,9 @@
 .auth-page { --auth-ink: #e8f4ff; --auth-muted: #9ab2c9; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(420px, .9fr); color: var(--auth-ink); background: #07111f; overflow: clip; }
+:root[data-theme="light"] .auth-page { --auth-ink: #173046; --auth-muted: #50697b; background: #eef6fa; color: var(--auth-ink); }
+:root[data-theme="light"] .auth-story, :root[data-theme="light"] .auth-access { background: #e5f1f6; color: #173046; }
+:root[data-theme="light"] .auth-card, :root[data-theme="light"] .auth-network-shell { background: #ffffff; color: #173046; border-color: #a9c9d5; }
+:root[data-theme="light"] .auth-story :is(h1, p, strong, small, span), :root[data-theme="light"] .auth-card :is(h2, p, span, label) { color: inherit; }
+:root[data-theme="light"] .auth-page input { background: #fff; color: #173046; border-color: #8ca9ba; }
 .auth-page[data-paused="true"] *, .auth-page[data-paused="true"] *::before, .auth-page[data-paused="true"] *::after { animation-play-state: paused !important; }
 .auth-page button { font: inherit; }
 .auth-page button:focus-visible { outline: 2px solid #c5f7ff; outline-offset: 3px; }

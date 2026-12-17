@@ -4,7 +4,7 @@ import { API_BASE_URL, csrfToken } from './services/api'
 import './AuthApp.css'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))
-type User = { user_id: string; full_name: string; email: string | null; role: string; active: boolean; last_login_at: string | null }
+type User = { user_id: string; full_name: string; username: string | null; email: string | null; role: string; active: boolean; last_login_at: string | null }
 type State = 'loading' | 'login' | 'code' | 'ready'
 type Method = 'user' | 'admin'
 
@@ -75,7 +75,7 @@ export default function AuthApp() {
       if (!response.ok) throw new Error('Sign in required')
       const data = await response.json(); setUser(data.user); setState('ready')
     }).catch(() => setState('login'))
-    const expired = () => { setUser(null); setState('login'); setError('Your session ended. Please sign in again.') }
+    const expired = () => { delete document.documentElement.dataset.userId; setUser(null); setState('login'); setError('Your session ended. Please sign in again.') }
     window.addEventListener('edgegraph:session-expired', expired)
     const visibility = () => setPaused(document.hidden)
     document.addEventListener('visibilitychange', visibility)
@@ -110,7 +110,7 @@ export default function AuthApp() {
     const data = await authRequest('admin/login', { username, password })
     setPassword(''); setNotice('Signed in. Opening dashboard.'); setUser(data.user); setState('ready')
   })
-  const logout = async () => { await authRequest('logout'); setUser(null); setState('login'); setNotice('You have signed out.') }
+  const logout = async () => { await authRequest('logout'); delete document.documentElement.dataset.userId; setUser(null); setState('login'); setNotice('You have signed out.') }
   const switchMethod = (next: Method) => { setMethod(next); setState('login'); setError(''); setNotice(''); setDigits(Array(6).fill('')); setPassword('') }
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, next: Method) => {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); switchMethod(next); tabRefs.current[next === 'user' ? 0 : 1]?.focus() }

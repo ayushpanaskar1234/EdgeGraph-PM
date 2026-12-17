@@ -1,6 +1,24 @@
 @import "tailwindcss";
 
 :root { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-synthesis: none; color: #f1f5f9; background: #090f1c; color-scheme: dark; }
+:root { --surface: #112337; --surface-deep: #0b1727; --ink: #e7f2fb; --muted: #a8c0d1; --line: #35566c; }
+:root[data-theme="light"] { --surface: #ffffff; --surface-deep: #eaf2f7; --ink: #17283b; --muted: #475569; --line: #b6cad7; color-scheme: light; color: var(--ink); background: #f1f6f9; }
+:root[data-theme="light"] .app-frame { background: #f1f6f9; color: var(--ink); }
+:root[data-theme="light"] :is(.sidebar, .topbar, .mobile-nav, .control-wrap, .control-bar, .app-footer, .settings-navigation) { background: #e6f0f5; color: var(--ink); border-color: var(--line); }
+:root[data-theme="light"] :is(.panel, .settings-section, .modal-dialog, .metric-card, .shell-popover-content, .chart-fullscreen, .graph-fullscreen, .comparison-session, .account-menu-list, .state-message) { background: var(--surface); color: var(--ink); border-color: var(--line); box-shadow: 0 5px 18px #19344d13; }
+:root[data-theme="light"] :is(.panel, .settings-section, .topbar, .sidebar, .shell-popover-content) :is(h1, h2, h3, strong, label, p, dt, dd, summary, th, td) { color: inherit; }
+:root[data-theme="light"] :is(.nav-link, .nav-caption, .eyebrow, .control-meta, .chart-toolbar, .app-footer, .shell-source) { color: #334e62; }
+:root[data-theme="light"] :is(.nav-link-active, .history-tabs button[aria-selected="true"], .settings-navigation button[aria-current="page"]) { background: #cce9f0; color: #07566b; border-color: #7bbdce; }
+:root[data-theme="light"] :is(input, select, textarea, .control-bar select, .auth-page input) { background: #ffffff; color: #17283b; border-color: #8ca9ba; }
+:root[data-theme="light"] :is(input, select, textarea)::placeholder { color: #607789; }
+:root[data-theme="light"] :is(.btn-secondary, .chart-toolbar button, .shell-popover > summary) { background: #e1eff4; color: #14344b; border-color: #8bb2c2; }
+:root[data-theme="light"] .panel thead { background: #e7f1f6; color: #243e52; }
+:root[data-theme="light"] .panel tbody tr:nth-child(even) { background: #edf5f8; }
+:root[data-theme="light"] .panel tbody tr:hover { background: #d8eef3; }
+:root[data-theme="light"] .text-slate-400, :root[data-theme="light"] .text-slate-300, :root[data-theme="light"] .text-slate-500 { color: #506779; }
+:root[data-theme="light"] .bg-slate-900, :root[data-theme="light"] .bg-slate-950 { background: #e8f2f7; }
+:root[data-theme="light"] .border-slate-700, :root[data-theme="light"] .border-slate-600 { border-color: #9fbaca; }
+:root[data-theme="light"] .text-amber-200 { color: #7c4300; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; overflow-x: hidden; }
 button, select { font: inherit; }

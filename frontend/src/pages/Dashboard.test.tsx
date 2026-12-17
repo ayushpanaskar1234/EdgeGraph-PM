@@ -10,6 +10,7 @@ vi.mock('../services/api', () => ({
   getHealth: vi.fn(), getSystemStatus: vi.fn(), getLatest: vi.fn(), getSimulationStatus: vi.fn(),
   getProcessingStatus: vi.fn(), getLatestFeatures: vi.fn(), getLatestFFT: vi.fn(), getVibrationHistory: vi.fn(), getTemperatureHistory: vi.fn(),
   getModelStatus: vi.fn(), getModelSelection: vi.fn(), getModelMetadata: vi.fn(), getLatestAnomaly: vi.fn(), getAnomalyHistory: vi.fn(), getAlerts: vi.fn(), getGraph: vi.fn(), getGraphTraversal: vi.fn(), getDatabaseStatus: vi.fn(),
+  getReplayStatus: vi.fn().mockResolvedValue({ state: 'STOPPED', original_session_id: null }),
   startSimulation: vi.fn(), stopSimulation: vi.fn(), changeScenario: vi.fn(),
   getPhysicalTemperatureConfig: vi.fn().mockResolvedValue({ enabled: false, warning_threshold_c: null, clear_threshold_c: null, provenance: 'EXPERIMENTAL — UNCALIBRATED TEMPERATURE' }),
   setPhysicalTemperatureConfig: vi.fn(),
@@ -92,7 +93,7 @@ describe('simulation dashboard', () => {
   it('opens the compact system and profile menus without losing route state', async () => {
     render(<Dashboard authUser={{ full_name: 'Viewer', email: 'viewer@example.com', role: 'VIEWER' }} onLogout={() => {}} />)
     await screen.findByRole('heading', { level: 1, name: 'Overview' })
-    fireEvent.click(screen.getByText('System'))
+    fireEvent.click(screen.getByLabelText('System status'))
     expect(screen.getByText('System status')).toBeTruthy()
     fireEvent.click(screen.getByText('Viewer', { selector: '.shell-profile-name' }))
     expect(screen.getByText('VIEWER access')).toBeTruthy()

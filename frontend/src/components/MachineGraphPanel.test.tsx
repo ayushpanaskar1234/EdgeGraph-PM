@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import MachineGraphPanel from './MachineGraphPanel'
 import type { GraphSnapshot } from '../types/api'
 import { getGraphTraversal } from '../services/api'
+import { machineIconDataUri } from './machineIcons'
 
 vi.mock('../services/api', () => ({ getGraphTraversal: vi.fn(), getGraphMachine: vi.fn().mockResolvedValue(null) }))
 vi.mock('./GraphCanvas', () => ({ default: ({ graph }: { graph: GraphSnapshot }) => <div data-testid="graph-canvas">{graph.nodes.map(node => `${node.machine_id}:${node.machine_type}`).join(' ')} · {graph.edges.map(edge => `${edge.source}>${edge.target}:${edge.weight}`).join(' ')}</div> }))
@@ -58,4 +59,21 @@ it('separates no active and unavailable impact', () => {
   expect(screen.getByText('No active anomaly-driven dependency impact.')).toBeTruthy()
   rerender(<MachineGraphPanel graph={{ ...graph, impact: { ...graph.impact, availability: 'UNAVAILABLE', affected: [] } }} />)
   expect(screen.getByText('Dependency impact cannot currently be evaluated.')).toBeTruthy()
+})
+
+it('closes fullscreen graph on Escape and restores its launch control', () => {
+  render(<MachineGraphPanel graph={graph} />)
+  const launch = screen.getByRole('button', { name: 'Fullscreen graph' })
+  launch.focus()
+  fireEvent.click(launch)
+  expect(screen.getByRole('dialog', { name: 'Fullscreen machine graph' })).toBeTruthy()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: 'Fullscreen machine graph' })).toBeNull()
+  expect(document.activeElement).toBe(launch)
+})
+
+it('provides a distinct inline SVG for each documented machine', () => {
+  const icons = ['M01', 'M02', 'M03', 'M04', 'M05'].map(machineIconDataUri)
+  expect(new Set(icons).size).toBe(5)
+  for (const icon of icons) expect(decodeURIComponent(icon)).toContain('<svg xmlns="http://www.w3.org/2000/svg"')
 })

@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import type { DatabaseStatus, ModelStatus, SystemStatus } from '../../types/api'
 import { NotificationBanner, NotificationBell, NotificationToasts } from '../notifications/NotificationUi'
+import ProfileMenu, { type ProfileUser } from './ProfileMenu'
+import { readPreferences, savePreferences } from '../../services/preferences'
 import './AppShell.css'
 
 const iconPaths = {
@@ -29,7 +31,8 @@ export type PagePath = (typeof pages)[number]['path']
 export function pageForPath(path: string): PagePath { return pages.find(page => page.path === path)?.path ?? '/' }
 
 interface Props {
-  authUser?: { full_name: string; email: string; role: string }
+  authUser?: ProfileUser
+  replayActive?: boolean
   onLogout?: () => void
   page: PagePath
   navigate: (path: PagePath) => void
@@ -42,10 +45,10 @@ interface Props {
   children: ReactNode
 }
 
-export default function AppShell({ page, navigate, connection, system, model, database, version, controls, children, authUser, onLogout }: Props) {
+export default function AppShell({ page, navigate, connection, system, model, database, version, controls, children, authUser, onLogout, replayActive = false }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('edgegraph.sidebar.collapsed') === 'true')
-  const toggleSidebar = () => setSidebarCollapsed(value => { localStorage.setItem('edgegraph.sidebar.collapsed', String(!value)); return !value })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => authUser ? readPreferences(authUser.user_id ?? 'local').sidebarCollapsed : false)
+  const toggleSidebar = () => setSidebarCollapsed(value => { if (authUser) savePreferences(authUser.user_id ?? 'local', { ...readPreferences(authUser.user_id ?? 'local'), sidebarCollapsed: !value }); return !value })
   const title = pages.find(item => item.path === page)?.title ?? 'Overview'
   const status = connection === 'connected' ? 'Connected' : connection === 'checking' ? 'Checking' : 'Disconnected'
   const links = pages.map(item => <a key={item.path} href={item.path} aria-label={item.title} aria-current={page === item.path ? 'page' : undefined}
@@ -60,8 +63,8 @@ export default function AppShell({ page, navigate, connection, system, model, da
       <div className="sidebar-status"><span className={`status-dot ${connection === 'connected' ? 'dot-good' : 'dot-bad'}`} /> API {status}<small>Local academic prototype</small></div>
     </aside>
     <div className="app-content">
-      <header className="topbar"><div className="topbar-title"><button className="mobile-menu-button" type="button" aria-expanded={menuOpen} aria-controls="mobile-nav" aria-label="Toggle navigation" onClick={() => setMenuOpen(open => !open)}>☰</button><div><p className="eyebrow">M01 / MACHINE INTELLIGENCE</p><h1>{title}</h1></div></div>
-      <div className="topbar-status"><span className="shell-source" role="status"><span>{system?.active_data_source === 'SIMULATED' ? 'SIMULATED DATA' : system?.active_data_source === 'LIVE_HARDWARE' ? 'LIVE HARDWARE DATA' : 'NO ACTIVE SOURCE'}</span> · {system?.acquisition_status ?? 'UNAVAILABLE'}</span><details className="shell-popover"><summary aria-label="System status"><span className={`status-dot ${connection === 'connected' ? 'dot-good' : 'dot-bad'}`} />System</summary><div className="shell-popover-content"><strong>System status</strong><dl><dt>API</dt><dd>{status}</dd><dt>Database</dt><dd>{database?.state ?? 'Unavailable'}</dd><dt>Model</dt><dd>{model?.state ?? 'Unavailable'}</dd><dt>Connectivity</dt><dd>{system?.hardware_status ?? 'Unavailable'}</dd>{system?.active_data_source === 'LIVE_HARDWARE' && <><dt>Physical model</dt><dd>Experimental · uncalibrated</dd></>}</dl></div></details><NotificationBell navigate={navigate} />{authUser && <details className="shell-popover shell-profile"><summary aria-label="Profile menu"><span className="shell-avatar">{authUser.full_name.trim().charAt(0).toUpperCase()}</span><span className="shell-profile-name">{authUser.full_name}</span><span className="shell-role">{authUser.role}</span></summary><div className="shell-popover-content"><strong>{authUser.full_name}</strong><p>{authUser.email || 'Administrator account'}</p><p>{authUser.role} access</p>{onLogout && <button type="button" className="btn-secondary" onClick={onLogout}>Sign out</button>}</div></details>}</div>
+      <header className="topbar"><div className="topbar-title"><button className="mobile-menu-button" type="button" aria-expanded={menuOpen} aria-controls="mobile-nav" aria-label="Toggle navigation" onClick={() => setMenuOpen(open => !open)}>☰</button><div><p className="eyebrow">M01 / MACHINE INTELLIGENCE</p><h1>{title}</h1>{replayActive && <strong className="replay-badge">REPLAYED · HISTORICAL OFFLINE DATA</strong>}</div></div>
+      <div className="topbar-status"><span className="shell-source" role="status"><span>{system?.active_data_source === 'SIMULATED' ? 'SIMULATED DATA' : system?.active_data_source === 'LIVE_HARDWARE' ? 'LIVE HARDWARE DATA' : 'NO ACTIVE SOURCE'}</span> · {system?.acquisition_status ?? 'UNAVAILABLE'}</span><details className="shell-popover"><summary aria-label="System status"><span className={`status-dot ${connection === 'connected' ? 'dot-good' : 'dot-bad'}`} />System</summary><div className="shell-popover-content"><strong>System status</strong><dl><dt>API</dt><dd>{status}</dd><dt>Database</dt><dd>{database?.state ?? 'Unavailable'}</dd><dt>Model</dt><dd>{model?.state ?? 'Unavailable'}</dd><dt>Connectivity</dt><dd>{system?.hardware_status ?? 'Unavailable'}</dd>{system?.active_data_source === 'LIVE_HARDWARE' && <><dt>Physical model</dt><dd>Experimental · uncalibrated</dd></>}</dl></div></details><NotificationBell navigate={navigate} />{authUser && <ProfileMenu user={authUser} navigate={navigate} onLogout={onLogout} onSidebarChange={setSidebarCollapsed} />}</div>
       </header>
       {menuOpen && <nav id="mobile-nav" className="mobile-nav" aria-label="Mobile navigation">{links}</nav>}
       <NotificationBanner navigate={navigate} />
