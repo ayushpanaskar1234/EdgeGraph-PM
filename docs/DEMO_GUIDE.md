@@ -115,3 +115,17 @@ Overview shows the applicable model and availability; AI Diagnostics shows curre
 6. Sign in as a viewer in another browser profile. Confirm the viewer can observe active replay but has no selection/playback controls. API POST replay requests from a viewer must return 403. Refresh or restart the backend: replay should start stopped; original saved session counts and alerts remain unchanged.
 7. In the profile menu, choose Light, Dark and System; verify the login page after logout and all seven dashboard pages, charts, graph, dialogs, notifications and narrow layouts. Set a landing page, chart range, graph traversal speed and sidebar state, then refresh. Use **Reset preferences** and confirm defaults. Sign in as another account and confirm settings and notification read state do not carry over.
 8. For an administrator account, open **Change password** in the profile menu. Check mismatch validation, current-password requirement and the existing minimum 15-character backend policy. A successful change signs out all sessions; sign in with the new password. Never put a password in screenshots or bug reports.
+
+## TASK-024 local security check
+
+1. With the backend and frontend running locally, sign in as administrator. Refresh the page: the current session should remain valid. Open **System Settings → Security** and inspect the latest audit events, event/result filters and the retention preview. The preview must state that no records were deleted.
+2. Use a separate viewer account and confirm monitoring, analytics, replay observation and permitted PDF/CSV downloads work. Confirm that simulation, hardware, threshold and replay controls, user management and the Security panel are unavailable; direct viewer POST requests must return 403. Do not operate hardware during this check.
+3. In a disposable test account, make repeated incorrect administrator sign-in attempts. The login page should show the server's retry countdown after HTTP 429. Do not lock out the owner's account for a live demonstration. Sign out normally and check that refresh requires sign-in. The administrator's **Sign out all my sessions** action requires confirmation and signs out the current browser too.
+4. Restart only the backend, then refresh: the prior login must be rejected. Keep real SMTP delivery and public deployment outside this demonstration unless separately configured and approved.
+
+## TASK-025 backup and recovery demonstration
+
+1. Sign in locally as an administrator and open **System Settings → Backup & Recovery**. Confirm actual database size, schema, record counts, free space, and the existing verified backup. Refresh statistics only on demand.
+2. Create a **Database Backup** and watch progress. View details, verify checksums/integrity, and download the ZIP. Project Data Backup additionally includes the available model artifacts and non-secret configuration. Keep downloaded backups private.
+3. Inspect the automatic schedule (Disabled by default) and retention preview. Open a backup's Delete dialog, then cancel. Delete only a disposable backup after confirming its full ID. No old backups are removed automatically.
+4. Sign in as a viewer in a separate browser profile and verify that Backup & Recovery is hidden and direct backup APIs/downloads return 403. Unauthenticated requests return 401. Do not restore over the active database; follow [the offline recovery guide](BACKUP_AND_RECOVERY.md) only after stopping services.

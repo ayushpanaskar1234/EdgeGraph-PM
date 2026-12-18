@@ -1,5 +1,9 @@
 # Data contract (sensor version 1; feature schema version 1)
 
+Authentication database schema version 6 adds the `auth_rate_limits` table to v5. It contains only HMAC-keyed counters and expiration times; it does not alter sensor, feature, replay or report payload contracts. `GET /api/auth/audit/retention-preview` returns the configured retention days, cutoff, eligible count and `deletion_performed: false` to administrators. Throttled authentication endpoints return HTTP 429 and `Retry-After` seconds.
+
+TASK-025 backup APIs live under `/api/backups` and require administrator authentication. `POST /api/backups` accepts `backup_type: DATABASE|PROJECT_DATA` and returns an operation ID/progress; `GET /api/backups/operation`, `/statistics`, `/schedule`, `/retention-preview`, and `GET /api/backups/{backup_id}` expose bounded status and metadata. `POST /schedule`, `POST /{backup_id}/verify`, and `POST /{backup_id}/delete` are CSRF-protected; deletion requires matching `confirm_backup_id`. `GET /{backup_id}/download` streams a verified ZIP. API inputs never contain a filesystem path. No HTTP restoration endpoint exists. Backup manifests do not change sensor/replay provenance or measured values.
+
 ## Historical replay (TASK-023)
 
 `GET /api/replay/sessions?q=<text>` searches up to 100 compatible stopped recordings by session ID, original source or recording date. An unknown or incomplete selection returns an explicit error.

@@ -21,6 +21,8 @@ Paste the output into `AUTH_SECRET` in `backend/.env`. Set `SMTP_HOST`, `SMTP_PO
 
 To allow automatic email-verified viewer registration, set `PUBLIC_VIEWER_REGISTRATION=true` in `.env`. With `false`, only viewers explicitly created by an administrator may request codes. **When true, anyone who controls an email address can read permitted monitoring history and exports.** Review the data before enabling it, especially before public deployment.
 
+Authentication limits and audit retention can be configured with the `EDGEGRAPH_AUTH_*` values in `.env.example`. Limits persist in SQLite across backend restarts; HTTP 429 includes a retry time. System Settings → Security is visible only to administrators and previews records older than the retention period without deleting them. It also offers an explicit sign-out of all current sessions. See [Security guide](SECURITY_GUIDE.md) for safe secret and SMTP app-password rotation.
+
 ## Create or migrate an administrator
 
 Run from `backend` after setting `AUTH_SECRET`:

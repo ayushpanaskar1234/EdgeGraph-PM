@@ -14,6 +14,7 @@ import PhysicalDatasetPanel from '../components/PhysicalDatasetPanel'
 import PhysicalLiveControls from '../components/PhysicalLiveControls'
 import PhysicalTemperatureConfig from '../components/PhysicalTemperatureConfig'
 import UserManagement from '../components/UserManagement'
+import BackupRecoveryPanel from '../components/BackupRecoveryPanel'
 import { NotificationSettings } from '../components/notifications/NotificationUi'
 import { useNotificationEvents } from '../components/notifications/NotificationProvider'
 
@@ -120,9 +121,9 @@ export function SignalAnalysisPage({ data }: { data: WorkspaceData }) { return <
 export function SettingsPage({ data, connection, retry, onChanged, role = 'ADMIN' }: { data: WorkspaceData; connection: string; retry: () => void; onChanged: () => Promise<void>; role?: string }) {
   const { system, health, model, database, simulation } = data
   const [category, setCategory] = useState('general')
-  const categories = [['general', 'General'], ['acquisition', 'Acquisition'], ['hardware', 'Hardware connection'], ['dataset', 'Physical dataset collection'], ['inference', 'Experimental physical inference'], ['temperature', 'Temperature advisory'], ['notifications', 'Notification preferences'], ['users', 'User management'], ['audit', 'Security audit'], ['system', 'System information']] as const
+  const categories = [['general', 'General'], ['acquisition', 'Acquisition'], ['hardware', 'Hardware connection'], ['dataset', 'Physical dataset collection'], ['inference', 'Experimental physical inference'], ['temperature', 'Temperature advisory'], ['notifications', 'Notification preferences'], ['users', 'User management'], ['audit', 'Security'], ['backup', 'Backup & Recovery'], ['system', 'System information']] as const
   return <div className="space-y-5">{head('System settings', 'Choose an area to inspect or configure')}
-    <div className="settings-workspace"><nav className="settings-navigation" aria-label="Settings categories">{categories.filter(([key]) => role === 'ADMIN' || !['acquisition', 'hardware', 'dataset', 'inference', 'users', 'audit'].includes(key)).map(([key, label]) => <button type="button" key={key} aria-current={category === key ? 'page' : undefined} onClick={() => setCategory(key)}>{label}</button>)}</nav><div className="settings-content">
+    <div className="settings-workspace"><nav className="settings-navigation" aria-label="Settings categories">{categories.filter(([key]) => role === 'ADMIN' || !['acquisition', 'hardware', 'dataset', 'inference', 'users', 'audit', 'backup'].includes(key)).map(([key, label]) => <button type="button" key={key} aria-current={category === key ? 'page' : undefined} onClick={() => setCategory(key)}>{label}</button>)}</nav><div className="settings-content">
     <div hidden={category !== 'system'} className="grid gap-4 xl:grid-cols-2"><section className="panel"><div className="flex justify-between gap-3"><h2>Connection</h2><button onClick={retry} className="text-sm text-sky-300 underline">Retry connection</button></div><dl className="mt-4 grid grid-cols-2 gap-3 text-sm"><dt>API status</dt><dd>{connection}</dd><dt>Backend address</dt><dd className="break-all">{API_BASE_URL}</dd><dt>API version</dt><dd>{health?.version ?? 'Unavailable'}</dd></dl></section>
     <section className="panel"><h2>Data sources</h2><dl className="mt-4 grid grid-cols-2 gap-3 text-sm"><dt>SIMULATED</dt><dd>Implemented</dd><dt>REPLAYED</dt><dd>Not implemented</dd><dt>LIVE_HARDWARE</dt><dd>NTC serial ingestion verified; temperature calibration pending</dd></dl><p className="mt-3 text-xs text-slate-400">Only one acquisition source can run at a time.</p></section>
     <section className="panel"><h2>Simulation configuration</h2><dl className="mt-4 grid grid-cols-2 gap-3 text-sm"><dt>Scenario</dt><dd>{system?.scenario ?? 'Unavailable'}</dd><dt>Vibration target</dt><dd>{simulation ? `${simulation.vibration_target_hz} Hz` : 'Unavailable'}</dd><dt>Temperature target</dt><dd>{simulation ? `${simulation.temperature_target_hz} Hz` : 'Unavailable'}</dd><dt>Acquisition</dt><dd>{system?.acquisition_status ?? 'Unavailable'}</dd><dt>Session ID</dt><dd className="break-all">{system?.session_id ?? 'None'}</dd></dl></section>
@@ -136,6 +137,7 @@ export function SettingsPage({ data, connection, retry, onChanged, role = 'ADMIN
     <div hidden={category !== 'temperature'} className="grid gap-4 xl:grid-cols-2">{role === 'ADMIN' && <PhysicalTemperatureConfig onChanged={onChanged} />}<TemperatureAdvisoryPanel advisory={system?.temperature_advisory} /></div>
     <div hidden={category !== 'notifications'}><NotificationSettings /></div>
     {role === 'ADMIN' && <div hidden={category !== 'users' && category !== 'audit'}><UserManagement mode={category === 'audit' ? 'audit' : 'users'} /></div>}
+    {role === 'ADMIN' && category === 'backup' && <BackupRecoveryPanel />}
     <section hidden={category !== 'general'} className="panel"><h2>About EdgeGraph-PM</h2><p className="mt-2 text-sm text-slate-300">A local academic prototype combining sensor-based condition monitoring, signal processing, Isolation Forest anomaly assessment and directed dependency impact analysis.</p>{role === 'VIEWER' && <p className="mt-2 text-sm text-slate-400">Viewer access is read-only. Operational controls require an authorized administrator.</p>}</section>
     </div></div>
   </div>

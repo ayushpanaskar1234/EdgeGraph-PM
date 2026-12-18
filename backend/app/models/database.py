@@ -63,6 +63,14 @@ class SecurityAuditRow(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class AuthRateLimitRow(Base):
+    __tablename__ = "auth_rate_limits"
+    key_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer)
+    window_started_at: Mapped[float] = mapped_column(Float)
+    expires_at: Mapped[float] = mapped_column(Float, index=True)
+
+
 class MachineRow(Base):
     __tablename__ = "machines"
     machine_id: Mapped[str] = mapped_column(String(16), primary_key=True)

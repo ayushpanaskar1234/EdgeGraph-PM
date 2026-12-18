@@ -3,7 +3,7 @@ from uuid import uuid4
 from sqlalchemy import select, text
 
 from app.core.config import Settings
-from app.database.engine import create_database
+from app.database.engine import SCHEMA_VERSION, create_database
 from app.graph.engine import DependencyGraph
 from app.models.database import AuthSessionRow, SchemaVersion, UserRow
 from app.services.auth import now, stamp
@@ -34,7 +34,7 @@ def test_v4_accounts_migrate_without_promotion_or_session_reuse(tmp_path):
     upgraded, factory = create_database(config, graph)
     try:
         with factory() as db:
-            assert db.scalar(select(SchemaVersion.version)) == 5
+            assert db.scalar(select(SchemaVersion.version)) == SCHEMA_VERSION
             admin = db.get(UserRow, admin_id)
             operator = db.get(UserRow, operator_id)
             assert admin.role == "ADMIN" and admin.auth_method == "LEGACY_ADMIN_PENDING"

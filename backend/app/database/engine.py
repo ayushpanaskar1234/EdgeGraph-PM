@@ -13,10 +13,11 @@ from app.graph.engine import DependencyGraph
 from app.models.database import (Base, EdgeRow, EventRow, MachineRow, NotificationRow, OperatingStateRow,
                                  PhysicalSessionRow, SchemaVersion, SessionRow, TemperatureReferenceRow)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 V2_TABLES = {PhysicalSessionRow.__tablename__, OperatingStateRow.__tablename__, TemperatureReferenceRow.__tablename__}
 ADDED_TABLES = V2_TABLES | {NotificationRow.__tablename__}
 AUTH_TABLES = {"auth_users", "auth_otp_challenges", "auth_sessions", "security_audit_logs"}
+RATE_TABLE = "auth_rate_limits"
 
 
 def utc_now() -> str:
@@ -44,11 +45,14 @@ def create_database(config: Settings, graph: DependencyGraph) -> tuple[Engine, s
         if existing:
             with factory() as session:
                 version = session.scalar(select(SchemaVersion.version))
-                added = ADDED_TABLES | AUTH_TABLES if version == 1 else {NotificationRow.__tablename__} | AUTH_TABLES if version == 2 else AUTH_TABLES if version == 3 else set()
+                added = (ADDED_TABLES | AUTH_TABLES | {RATE_TABLE} if version == 1 else
+                         {NotificationRow.__tablename__} | AUTH_TABLES | {RATE_TABLE} if version == 2 else
+                         AUTH_TABLES | {RATE_TABLE} if version == 3 else
+                         {RATE_TABLE} if version in (4, 5) else set())
                 required = set(Base.metadata.tables) - added
-                if version not in (1, 2, 3, 4, SCHEMA_VERSION) or not required.issubset(existing):
+                if version not in (1, 2, 3, 4, 5, SCHEMA_VERSION) or not required.issubset(existing):
                     raise RuntimeError(f"Incompatible database schema version: {version}")
-            if version in (1, 2, 3, 4):
+            if version in (1, 2, 3, 4, 5):
                 with engine.begin() as connection:
                     for name in sorted(added):
                         Base.metadata.tables[name].create(connection, checkfirst=True)

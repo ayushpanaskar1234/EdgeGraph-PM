@@ -30,3 +30,18 @@ it('keeps sensitive account actions behind a keyboard-accessible confirmation di
   fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('users/viewer-1'), expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ active: false }) })))
 })
+
+it('shows administrator retention preview and confirms sign out of all sessions', async () => {
+  const fetchMock = vi.fn(async (url: string) => ({ ok: true, json: async () =>
+    url.endsWith('/users') ? { users: [viewer] } : url.includes('retention-preview')
+      ? { retention_days: 180, cutoff: '2026-01-01T00:00:00Z', eligible_count: 2, deletion_performed: false }
+      : { events: [] } }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<UserManagement mode="audit" />)
+  expect(await screen.findByText(/2 records older than/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out all my sessions' }))
+  expect(screen.getByRole('alertdialog')).toBeTruthy()
+  expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('logout-all'), expect.anything())
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})

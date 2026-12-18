@@ -1,7 +1,6 @@
 """Authentication and administrator-owned account management."""
 import re
 import secrets
-from collections import defaultdict, deque
 from datetime import timedelta
 from uuid import uuid4
 
@@ -14,21 +13,9 @@ from app.core.config import settings
 from app.models.database import AuthSessionRow, OtpRow, SecurityAuditRow, UserRow
 from app.services.auth import (COOKIE, CSRF_COOKIE, DUMMY_ADMIN_HASH, ROLE_PERMISSIONS, audit, current_user,
                                digest, hash_password, issue_session, normalize, now, send_otp, stamp, verify_password)
+from app.services.auth_rate_limit import limit
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
-_limits = defaultdict(deque)
-
-
-def limit(key: str, count: int, seconds: int):
-    queue = _limits[key]
-    cutoff = now().timestamp() - seconds
-    while queue and queue[0] < cutoff:
-        queue.popleft()
-    if len(queue) >= count:
-        raise HTTPException(429, "Too many authentication attempts. Try again later.")
-    queue.append(now().timestamp())
-
-
 def factory(request: Request):
     value = request.app.state.database.factory
     if value is None:
@@ -118,10 +105,12 @@ def public_user(user: UserRow):
 @router.post("/resend-otp")
 def request_otp(payload: EmailInput, request: Request, background: BackgroundTasks):
     email = normalize(str(payload.email))
-    limit("request-ip:" + (request.client.host if request.client else "unknown"), 20, 3600)
-    limit("request-email:" + digest(email), 5, 3600)
-    generic = {"message": "If eligible, a verification code will be sent.", "challenge_id": str(uuid4())}
-    with factory(request)() as db:
+    store = factory(request)
+    limit(store, "otp-ip", request.client.host if request.client else "unknown", settings.auth_otp_ip_limit, 3600)
+    limit(store, "otp-email", email, settings.auth_otp_email_limit, 3600)
+    generic = {"message": "If eligible, a verification code will be sent.", "challenge_id": str(uuid4()),
+               "cooldown_seconds": settings.auth_otp_cooldown_seconds}
+    with store() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == email))
         if not user and settings.public_viewer_registration:
             user_id = str(uuid4())
@@ -132,9 +121,13 @@ def request_otp(payload: EmailInput, request: Request, background: BackgroundTas
             db.commit()
             user = db.scalar(select(UserRow).where(UserRow.email == email))
         if not user or user.role == "ADMIN" or user.auth_method not in ("EMAIL_OTP", "EMAIL_OTP_PENDING") or (not user.active and user.auth_method != "EMAIL_OTP_PENDING") or (user.auth_method == "EMAIL_OTP_PENDING" and not settings.public_viewer_registration):
+            audit(db, "OTP_REQUEST", "NOT_SENT")
+            db.commit()
             return generic
         latest = db.scalar(select(OtpRow).where(OtpRow.user_id == user.user_id).order_by(OtpRow.created_at.desc()).limit(1))
-        if latest and latest.created_at > stamp(now() - timedelta(seconds=60)):
+        if latest and latest.created_at > stamp(now() - timedelta(seconds=settings.auth_otp_cooldown_seconds)):
+            audit(db, "OTP_REQUEST", "COOLDOWN", user.user_id)
+            db.commit()
             return generic
         db.execute(update(OtpRow).where(OtpRow.user_id == user.user_id, OtpRow.consumed.is_(False)).values(revoked=True))
         code = f"{secrets.randbelow(1_000_000):06d}"
@@ -162,14 +155,19 @@ def request_otp(payload: EmailInput, request: Request, background: BackgroundTas
 
 @router.post("/verify-otp")
 def verify_otp(payload: VerifyInput, request: Request, response: Response):
-    limit("verify-ip:" + (request.client.host if request.client else "unknown"), 40, 3600)
-    limit("verify-challenge:" + payload.challenge_id, 8, 300)
+    store = factory(request)
+    limit(store, "verify-ip", request.client.host if request.client else "unknown", settings.auth_verify_ip_limit, 3600)
+    limit(store, "verify-challenge", payload.challenge_id, settings.auth_verify_challenge_limit, 300)
     with factory(request)() as db:
         row = db.get(OtpRow, payload.challenge_id)
         if not row or row.consumed or row.revoked or row.expires_at <= stamp(now()) or row.failed_attempts >= 5:
+            audit(db, "OTP_VERIFY", "FAILED")
+            db.commit()
             raise HTTPException(400, "Invalid or expired verification code")
         user = db.get(UserRow, row.user_id)
         if not user or user.role == "ADMIN" or user.auth_method not in ("EMAIL_OTP", "EMAIL_OTP_PENDING") or (not user.active and user.auth_method != "EMAIL_OTP_PENDING") or (user.auth_method == "EMAIL_OTP_PENDING" and not settings.public_viewer_registration):
+            audit(db, "OTP_VERIFY", "FAILED")
+            db.commit()
             raise HTTPException(400, "Invalid or expired verification code")
         if not secrets.compare_digest(row.digest, digest(row.challenge_id + ":" + payload.code)):
             row.failed_attempts += 1
@@ -179,6 +177,8 @@ def verify_otp(payload: VerifyInput, request: Request, response: Response):
         result = db.execute(update(OtpRow).where(OtpRow.challenge_id == row.challenge_id,
                           OtpRow.consumed.is_(False), OtpRow.revoked.is_(False)).values(consumed=True))
         if result.rowcount != 1:
+            audit(db, "OTP_VERIFY", "FAILED", user.user_id)
+            db.commit()
             raise HTTPException(400, "Invalid or expired verification code")
         if user.auth_method == "EMAIL_OTP_PENDING":
             user.role = "VIEWER"
@@ -187,6 +187,7 @@ def verify_otp(payload: VerifyInput, request: Request, response: Response):
             user.updated_at = stamp(now())
             audit(db, "VIEWER_REGISTER", "SUCCESS", user.user_id)
         user.email_verified = True
+        audit(db, "OTP_VERIFY", "SUCCESS", user.user_id)
         revoke_presented_session(db, request)
         token = issue_session(db, user)
         set_session_cookies(response, token)
@@ -196,8 +197,9 @@ def verify_otp(payload: VerifyInput, request: Request, response: Response):
 @router.post("/admin/login")
 def admin_login(payload: AdminLoginInput, request: Request, response: Response):
     username = payload.username.strip().casefold()
-    limit("admin-ip:" + (request.client.host if request.client else "unknown"), 10, 900)
-    limit("admin-name:" + digest(username), 10, 900)
+    store = factory(request)
+    limit(store, "admin-ip", request.client.host if request.client else "unknown", settings.auth_admin_ip_limit, 900)
+    limit(store, "admin-name", username, settings.auth_admin_name_limit, 900)
     with factory(request)() as db:
         user = db.scalar(select(UserRow).where(UserRow.username == username))
         valid = verify_password(user.password_hash if user and user.role == "ADMIN" and user.auth_method == "ADMIN_PASSWORD" and user.active else DUMMY_ADMIN_HASH, payload.password)
@@ -297,9 +299,12 @@ def change_user(user_id: str, payload: UserChange, request: Request):
         if payload.role is not None:
             user.role = payload.role
         if payload.active is not None:
+            event = "ACCOUNT_ACTIVATE" if payload.active else "ACCOUNT_DEACTIVATE"
             user.active = payload.active
             if not user.active:
                 db.execute(update(AuthSessionRow).where(AuthSessionRow.user_id == user_id).values(revoked=True))
+                audit(db, "SESSION_REVOCATION", "SUCCESS", creator.user_id, {"target_user_id": user_id})
+            audit(db, event, "SUCCESS", creator.user_id, {"target_user_id": user_id})
         user.updated_at = stamp(now())
         audit(db, "ACCOUNT_CHANGE", "SUCCESS", creator.user_id, {"target_user_id": user_id})
         return public_user(user)
@@ -323,3 +328,13 @@ def audit_log(request: Request, limit: int = 100, offset: int = 0):
         rows = db.scalars(select(SecurityAuditRow).order_by(SecurityAuditRow.timestamp.desc()).offset(max(0, offset)).limit(min(200, max(1, limit))))
         return {"events": [{"event_id": r.event_id, "user_id": r.user_id, "event_type": r.event_type,
                             "timestamp": r.timestamp, "result": r.result, "metadata": r.metadata_json} for r in rows]}
+
+
+@router.get("/audit/retention-preview")
+def audit_retention_preview(request: Request):
+    admin(request)
+    cutoff = stamp(now() - timedelta(days=settings.auth_audit_retention_days))
+    with factory(request)() as db:
+        eligible = db.scalar(select(func.count()).select_from(SecurityAuditRow).where(SecurityAuditRow.timestamp < cutoff))
+    return {"retention_days": settings.auth_audit_retention_days, "cutoff": cutoff,
+            "eligible_count": eligible, "deletion_performed": False}

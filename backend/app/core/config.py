@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     smtp_security_mode: str = Field(default="STARTTLS", validation_alias="SMTP_SECURITY_MODE")
     auth_cookie_secure: bool = Field(default=False, validation_alias="AUTH_COOKIE_SECURE")
     public_viewer_registration: bool = Field(default=False, validation_alias="PUBLIC_VIEWER_REGISTRATION")
+    auth_otp_ip_limit: int = Field(default=20, ge=1, le=1000)
+    auth_otp_email_limit: int = Field(default=5, ge=1, le=1000)
+    auth_otp_cooldown_seconds: int = Field(default=60, ge=1, le=3600)
+    auth_verify_ip_limit: int = Field(default=40, ge=1, le=1000)
+    auth_verify_challenge_limit: int = Field(default=8, ge=1, le=1000)
+    auth_admin_ip_limit: int = Field(default=10, ge=1, le=1000)
+    auth_admin_name_limit: int = Field(default=10, ge=1, le=1000)
+    auth_audit_retention_days: int = Field(default=180, ge=1, le=3650)
     # Comma-separated so a plain environment variable works without JSON syntax.
     allowed_frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     vibration_hz: float = Field(default=100.0, ge=40.0, le=500.0)
@@ -57,6 +65,7 @@ class Settings(BaseSettings):
     ml_confirm_anomalies: int = Field(default=2, ge=1, le=10)
     ml_resolve_normals: int = Field(default=3, ge=1, le=10)
     database_path: Path = Path(__file__).resolve().parents[2] / "data" / "edgegraph.db"
+    backup_directory: Path = Path(__file__).resolve().parents[2] / "data" / "backups"
     persistence_queue_capacity: int = Field(default=6000, ge=100, le=100000)
     persistence_sensor_limit: int = Field(default=5000, ge=50, le=90000)
     persistence_batch_size: int = Field(default=200, ge=1, le=1000)

@@ -9,16 +9,23 @@ from app.models.database import AuthSessionRow, OtpRow, SecurityAuditRow, UserRo
 from app.services.auth import now, stamp
 
 
-def test_admin_login_rate_limit():
+def test_admin_login_rate_limit(monkeypatch):
     from fastapi import HTTPException
-    from app.api.auth import limit
+    from app.services.auth_rate_limit import limit
     import pytest
+    monkeypatch.setattr(settings, "auth_secret", "a" * 48)
     key = "admin-test:" + str(uuid4())
-    for _ in range(3):
-        limit(key, 3, 60)
-    with pytest.raises(HTTPException) as error:
-        limit(key, 3, 60)
-    assert error.value.status_code == 429
+    with TestClient(app) as client:
+        factory = client.app.state.database.factory
+        for _ in range(3):
+            limit(factory, "test", key, 3, 60)
+        with pytest.raises(HTTPException) as error:
+            limit(factory, "test", key, 3, 60)
+        assert error.value.status_code == 429
+        assert int(error.value.headers["Retry-After"]) > 0
+    with TestClient(app) as client:
+        with pytest.raises(HTTPException):
+            limit(client.app.state.database.factory, "test", key, 3, 60)
 
 
 def test_public_viewer_registration_and_admin_password_only(monkeypatch):

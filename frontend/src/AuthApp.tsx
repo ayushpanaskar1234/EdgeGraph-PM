@@ -7,12 +7,17 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 type User = { user_id: string; full_name: string; username: string | null; email: string | null; role: string; active: boolean; last_login_at: string | null }
 type State = 'loading' | 'login' | 'code' | 'ready'
 type Method = 'user' | 'admin'
+class RateLimitError extends Error { constructor(message: string, readonly retryAfter: number) { super(message) } }
 
 async function authRequest(path: string, body?: object) {
   const response = await fetch(`${API_BASE_URL}/api/auth/${path}`, { method: 'POST', credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() }, body: body ? JSON.stringify(body) : undefined })
   const data = await response.json()
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`)
+  if (!response.ok) {
+    const message = typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`
+    if (response.status === 429) throw new RateLimitError(message, Number(response.headers.get('Retry-After')) || 60)
+    throw new Error(message)
+  }
   return data
 }
 
@@ -65,6 +70,7 @@ export default function AuthApp() {
   const [challenge, setChallenge] = useState('')
   const [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [cooldownUntil, setCooldownUntil] = useState(0), [expiresAt, setExpiresAt] = useState(0), [clock, setClock] = useState(Date.now())
+  const [rateLimitUntil, setRateLimitUntil] = useState(0)
   const [busy, setBusy] = useState(false)
   const [paused, setPaused] = useState(() => document.hidden)
   const inFlight = useRef(false)
@@ -82,24 +88,26 @@ export default function AuthApp() {
     return () => { window.removeEventListener('edgegraph:session-expired', expired); document.removeEventListener('visibilitychange', visibility) }
   }, [])
   useEffect(() => {
-    if (state !== 'code') return
     const tick = () => setClock(Date.now())
     const timer = window.setInterval(() => { if (!document.hidden) tick() }, 1000)
     document.addEventListener('visibilitychange', tick)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
-  }, [state])
+  }, [])
 
   const run = async (operation: () => Promise<void>) => {
     if (inFlight.current) return
     inFlight.current = true; setBusy(true); setError('')
     try { await operation() }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Authentication failed. Please try again.') }
+    catch (reason) {
+      if (reason instanceof RateLimitError) setRateLimitUntil(Date.now() + reason.retryAfter * 1000)
+      setError(reason instanceof Error ? reason.message : 'Authentication failed. Please try again.')
+    }
     finally { inFlight.current = false; setBusy(false) }
   }
   const send = (resend = false) => run(async () => {
     const data = await authRequest(resend ? 'resend-otp' : 'request-otp', { email })
     setChallenge(data.challenge_id); setDigits(Array(6).fill(''))
-    setCooldownUntil(Date.now() + 60_000); setExpiresAt(Date.now() + 300_000); setClock(Date.now())
+    setCooldownUntil(Date.now() + (data.cooldown_seconds ?? 60) * 1000); setExpiresAt(Date.now() + 300_000); setClock(Date.now())
     setNotice(data.message ?? 'If eligible, a code will be sent.'); setState('code')
   })
   const verify = () => run(async () => {
@@ -116,6 +124,7 @@ export default function AuthApp() {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); switchMethod(next); tabRefs.current[next === 'user' ? 0 : 1]?.focus() }
   }
   const cooldown = Math.max(0, Math.ceil((cooldownUntil - clock) / 1000))
+  const retryIn = Math.max(0, Math.ceil((rateLimitUntil - clock) / 1000))
   const expiry = Math.max(0, Math.ceil((expiresAt - clock) / 1000))
   if (state === 'loading') return <main className="auth-loading" role="status"><span className="auth-spinner" />Checking secure access…</main>
   if (state === 'ready' && user) return <Suspense fallback={<main className="auth-loading" role="status"><span className="auth-spinner" />Opening dashboard…</main>}><Dashboard authUser={{ ...user, email: user.email ?? '' }} onLogout={logout} /></Suspense>
@@ -132,14 +141,14 @@ export default function AuthApp() {
         {method === 'admin' ? <form onSubmit={event => { event.preventDefault(); void adminLogin() }} className="auth-form">
           <label className="auth-field"><span>Username</span><span className="auth-input-wrap"><FormIcon name="user" /><input autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} placeholder="Enter your username" disabled={busy} /></span></label>
           <label className="auth-field"><span>Password</span><span className="auth-input-wrap"><FormIcon name="lock" /><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} placeholder="Enter your password" disabled={busy} /><button type="button" className="auth-visibility" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}><FormIcon name={showPassword ? 'eye-off' : 'eye'} /></button></span></label>
-          {error && <p className="auth-error" role="alert"><span aria-hidden="true">!</span>{error}</p>}
-          <button className="auth-primary" disabled={busy}>{busy && <span className="auth-spinner" aria-hidden="true" />}{busy ? 'Signing in…' : 'Sign In'}<span aria-hidden="true">→</span></button>
+          {error && <p className="auth-error" role="alert"><span aria-hidden="true">!</span>{error}{retryIn > 0 && ` Retry in ${retryIn}s.`}</p>}
+          <button className="auth-primary" disabled={busy || retryIn > 0}>{busy && <span className="auth-spinner" aria-hidden="true" />}{busy ? 'Signing in…' : 'Sign In'}<span aria-hidden="true">→</span></button>
         </form> : <form onSubmit={event => { event.preventDefault(); void (state === 'code' ? verify() : send()) }} className="auth-form">
           <label className="auth-field"><span>Email address</span><span className="auth-input-wrap"><FormIcon name="mail" /><input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" disabled={busy || state === 'code'} /></span></label>
           {state === 'code' && <div className="auth-code-step"><OtpBoxes digits={digits} onChange={setDigits} /><div className="auth-code-meta"><span>Code expires in <strong>{Math.floor(expiry / 60)}:{String(expiry % 60).padStart(2, '0')}</strong></span><button type="button" onClick={() => { setState('login'); setDigits(Array(6).fill('')); setNotice(''); setError('') }} disabled={busy}>Change email</button></div><div className="auth-resend"><button type="button" disabled={busy || cooldown > 0} onClick={() => void send(true)}>Resend code</button><span aria-live="polite">{cooldown > 0 ? `Available in ${cooldown}s` : 'You can request a new code.'}</span></div></div>}
-          {error && <p className="auth-error" role="alert"><span aria-hidden="true">!</span>{error}</p>}
+          {error && <p className="auth-error" role="alert"><span aria-hidden="true">!</span>{error}{retryIn > 0 && ` Retry in ${retryIn}s.`}</p>}
           {notice && <p className="auth-notice" role="status">{notice}</p>}
-          <button className="auth-primary" disabled={busy || (state === 'code' && digits.some(digit => !digit))}>{busy && <span className="auth-spinner" aria-hidden="true" />}{busy ? 'Please wait…' : state === 'code' ? 'Verify and Sign In' : 'Send Verification Code'}<span aria-hidden="true">→</span></button>
+          <button className="auth-primary" disabled={busy || retryIn > 0 || (state === 'code' && digits.some(digit => !digit))}>{busy && <span className="auth-spinner" aria-hidden="true" />}{busy ? 'Please wait…' : state === 'code' ? 'Verify and Sign In' : 'Send Verification Code'}<span aria-hidden="true">→</span></button>
         </form>}
       </div>
       <div className="auth-card-footer"><span className="auth-footer-mark" />Protected workspace access <span>·</span> EdgeGraph-PM academic prototype</div>

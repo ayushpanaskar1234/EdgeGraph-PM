@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 
 from app.core.config import Settings, settings
-from app.database.engine import create_database
+from app.database.engine import SCHEMA_VERSION, create_database
 from app.database.writer import PersistenceWriter
 from app.graph.engine import DependencyGraph
 from app.main import app
@@ -24,7 +24,7 @@ def test_database_initialization_and_seed(tmp_path):
     graph = DependencyGraph()
     engine, factory = create_database(config, graph)
     with factory() as session:
-        assert len(Base.metadata.tables) == 17
+        assert len(Base.metadata.tables) == 18
         assert session.scalar(select(func.count()).select_from(MachineRow)) == 5
         assert session.scalar(select(func.count()).select_from(EdgeRow)) == 5
         assert session.execute(text("PRAGMA foreign_keys")).scalar_one() == 1
@@ -42,7 +42,7 @@ def test_writer_order_dedup_event_and_snapshot(tmp_path, monkeypatch):
     graph = DependencyGraph()
     engine, factory = create_database(config, graph)
     writer = PersistenceWriter(config, factory, graph)
-    assert writer.status(True, None)["schema_version"] == 5
+    assert writer.status(True, None)["schema_version"] == SCHEMA_VERSION
     writer.start()
     now = datetime.now(timezone.utc)
     writer.submit("session_start", {"session_id": "s1", "machine_id": "M01", "source": "SIMULATED",

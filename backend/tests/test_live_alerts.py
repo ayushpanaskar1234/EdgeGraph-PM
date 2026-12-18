@@ -11,7 +11,7 @@ from app.graph.engine import DependencyGraph
 from app.schemas.sensor import DataSource
 from app.services.live_alerts import LiveAlertService
 from app.core.config import Settings
-from app.database.engine import create_database
+from app.database.engine import SCHEMA_VERSION, create_database
 from app.database.writer import PersistenceWriter
 from app.models.database import NotificationRow, SchemaVersion
 from sqlalchemy import inspect, update
@@ -130,7 +130,7 @@ def test_notification_table_migrates_existing_v2_without_removing_other_tables(t
     upgraded, factory = create_database(config, graph)
     assert "notification_events" in inspect(upgraded).get_table_names()
     with factory() as db:
-        assert db.get(SchemaVersion, 5) is not None
+        assert db.get(SchemaVersion, SCHEMA_VERSION) is not None
     upgraded.dispose()
 
 
